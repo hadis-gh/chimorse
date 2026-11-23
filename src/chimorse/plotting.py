@@ -152,27 +152,41 @@ def draw_chi_psi_heatmap(ax, E, cmap, left_label=True, xlabel_pad=0):
     return im
 
 # ----------------------------------------------------------------------
+def plot_line_cuts(ax, data, x_axis, other_axis, cut_values,
+                   cmap, orientation, tol=0.26, target='e'):
+    """Plot energy (e) or equilibrium distance (r) line cuts
+       at fixed values of the other angular coordinate."""
 
-def plot_line_cuts(ax, data, x_axis, other_axis, cut_values, cmap, orientation, tol=0.26):
-    """Plot E vs x_axis as line cuts at fixed other_axis values,
-       colored by cut value (horizontal or vertical); 
-       return the active cuts and color norm."""
-    norm = mpl.colors.Normalize(vmin=cut_values.min(), vmax=cut_values.max())
+    norm = mpl.colors.Normalize(
+        vmin=cut_values.min(), vmax=cut_values.max()
+    )
 
     active_cuts = []
+
     for val in cut_values:
-        sel = data[circular_distance_deg(data[other_axis].values, val) <= tol]
+        sel = data[
+            circular_distance_deg(data[other_axis].values, val) <= tol
+        ]
+
         if not sel.empty:
             active_cuts.append(val)
-            sel = sel.groupby(x_axis, as_index=False).agg({'e': 'mean', 'r': 'mean'}).sort_values(x_axis)
+
+            sel = sel.groupby(
+                x_axis, as_index=False
+            )[target].mean().sort_values(x_axis)
 
             if orientation == 'horizontal':
-                ax.plot(sel[x_axis], sel['e'], color=cmap(norm(val)), lw=1.0)
+                ax.plot(
+                    sel[x_axis], sel[target],
+                    color=cmap(norm(val)), lw=1.0
+                )
             else:
-                ax.plot(sel['e'], sel[x_axis], color=cmap(norm(val)), lw=1.0)
+                ax.plot(
+                    sel[target], sel[x_axis],
+                    color=cmap(norm(val)), lw=1.0
+                )
 
     return active_cuts, norm
-
 # ======================================================================
 # E(r) plots
 # ======================================================================
@@ -682,6 +696,93 @@ def plot_energy_vs_chi_psi(
 
 # ----------------------------------------------------------------------
 
+def plot_re_vs_chi_psi(
+    df_raw, screw_step, x_axis='chi', cut_values='auto', n_cuts=6,
+    tol=0.25, cmap_name='viridis', save_path=None):
+
+    """Plot equilibrium distance r_e vs chi or psi at fixed values
+    of the other angle."""
+
+    df_min_e = extract_energy_minimums(df_raw, r_max=12)
+    screw_dir = infer_screw_direction(df_raw)
+    df = expand_by_screw_periodicity(
+        df_min_e, screw_step, screw_dir=screw_dir
+    )
+
+    if x_axis not in ('chi', 'psi'):
+        raise ValueError("x_axis must be 'chi' or 'psi'")
+
+    other_axis = 'psi' if x_axis == 'chi' else 'chi'
+
+    data = df[[x_axis, other_axis, 'r']].copy()
+    data = data.groupby(
+        [x_axis, other_axis], as_index=False
+    )['r'].mean()
+
+    # Choose cut values
+    unique_vals = np.sort(data[other_axis].unique())
+    if isinstance(cut_values, str) and cut_values == 'auto':
+        cut_values = unique_vals if len(unique_vals) <= n_cuts else unique_vals[
+            np.linspace(0, len(unique_vals) - 1, n_cuts).astype(int)
+        ]
+    else:
+        cut_values = np.asarray(cut_values)
+
+    fig, ax = plt.subplots(
+        1, 1, figsize=(4.0, 1.4), constrained_layout=True
+    )
+
+    cmap = plt.get_cmap(cmap_name)
+    norm = mpl.colors.Normalize(
+        vmin=np.min(cut_values), vmax=np.max(cut_values)
+    )
+
+    for val in cut_values:
+        sel = data[
+            circular_distance_deg(
+                data[other_axis].to_numpy(), val
+            ) <= tol
+        ].copy()
+
+        if not sel.empty:
+            sel = sel.groupby(
+                x_axis, as_index=False
+            )['r'].mean().sort_values(x_axis)
+
+            ax.plot(
+                sel[x_axis], sel['r'],
+                color=cmap(norm(val)), lw=1.0
+            )
+
+    x_label = r'$\chi$ (°)' if x_axis == 'chi' else r'$\psi$ (°)'
+    other_label = r'$\psi$ (°)' if other_axis == 'psi' else r'$\chi$ (°)'
+
+    ax.set_ylabel(r'$r_e$ (Å)')
+    ax.set_xlabel(x_label)
+    ax.set_xticks(np.linspace(0, 360, 7))
+
+    apply_style(
+        ax, spine=True, grid=False, hide_top_right=True
+    )
+
+    sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+    sm.set_array([])
+    cbar = fig.colorbar(
+        sm, ax=ax, location='right', pad=0.02, fraction=0.1
+    )
+    cbar.set_label(other_label)
+    cbar.ax.tick_params(direction='in', length=.2)
+
+    if save_path is not None:
+        plt.savefig(
+            save_path / f'linecuts_re_vs_{x_axis}.pdf',
+            bbox_inches='tight'
+        )
+
+    plt.show()
+
+# ----------------------------------------------------------------------
+
 def plot_energy_surfaces_difference(df, screw_step, MODEL, harmonics, mode="chi", 
                                     fix_r=None, large_error_order=False, save_path=None):
     """Plot the energy-surface difference (data minus model) at fixed r 
@@ -1055,114 +1156,170 @@ def plot_chi_psi_panel(df_org, interaction, screw_step,
                        left_label=True, target='e',
                        colors=INTERACTION_CMAPS,
                        psi_selection=[60, 150, 210, 300], save_path=None):
-    """Combined panel: E(chi,psi) heatmap with E vs chi line cuts (top, at fixed psi) 
-       and E vs psi line cuts (right, at fixed chi), each with inline colored labels."""
+    """Combined chi-psi panel for energy (e) or equilibrium distance (r)."""
 
     base_cols = ['phi1', 'phi2', 'r', 'chi', 'psi', 'e']
     if 'zeta' in df_org.columns:
         base_cols.append('zeta')
-
     if target == 'alpha' and 'alpha' in df_org.columns:
         base_cols.append('alpha')
 
     df_base = df_org[base_cols].copy()
 
-    df = expand_chi_psi_by_screw_periodicity(df_base, screw_step)
-
     cmap = colors[interaction]
 
     fig = plt.figure(figsize=(3.1, 4))
-    gs = gridspec.GridSpec(nrows=3, ncols=2, width_ratios=[4.75, 2.6], height_ratios=[.95, 1.95, .96],
-                           wspace=0.0, hspace=0.0, figure=fig)
-    text_pos = {'EP':(.15, .66, .16, .93),
-                'EA':(.18, .68, .18, .93),
-                'OP':(.40, .68, .37, .9),
-                'OA':(.18, .68, .34, .9)}
+    gs = gridspec.GridSpec(
+        nrows=3, ncols=2,
+        width_ratios=[4.75, 2.6],
+        height_ratios=[.95, 1.95, .96],
+        wspace=0.0, hspace=0.0, figure=fig
+    )
 
-    chi_selection = {'EP':[0, 50, 120, 180],
-                    'EA':[0, 100, 180, 270],
-                    'OP':[0, 20, 180, 230],
-                    'OA':[0, 50, 180, 270]}
+    text_pos = {
+        'EP': (.15, .66, .16, .93),
+        'EA': (.18, .68, .18, .93),
+        'OP': (.40, .68, .37, .9),
+        'OA': (.18, .68, .34, .9)
+    }
+
+    chi_selection = {
+        'EP': [0, 50, 120, 180],
+        'EA': [0, 100, 180, 270],
+        'OP': [0, 20, 180, 230],
+        'OA': [0, 50, 180, 270]
+    }
+
+    # ---------- Prepare data ----------
+    df_min_e = extract_energy_minimums(df_base, r_max=12)
+    screw_dir = infer_screw_direction(df_org)
+
+    df_cuts = expand_by_screw_periodicity(
+        df_min_e, screw_step, screw_dir=screw_dir
+    )
+
+    data = df_cuts[
+        ['phi1', 'phi2', 'chi', 'psi', 'e', 'r']
+    ].groupby(
+        ['chi', 'psi'], as_index=False
+    ).agg({'e': 'mean', 'r': 'mean'})
 
     # ---------- Heatmap ----------
     ax_heatmap = fig.add_subplot(gs[1:, 0])
-    aggfunc = 'mean' if target == 'alpha' else 'min'
-    E = make_surface(df, aggfunc, target=target)
-    im = draw_chi_psi_heatmap(ax_heatmap, E, cmap, left_label=left_label, xlabel_pad=-2)
+
+    if target == 'r':
+        df_surface = expand_chi_psi_by_screw_periodicity(
+            df_min_e, screw_step
+        )
+        surface = make_surface(df_surface, 'mean', target='r')
+    else:
+        df_surface = expand_chi_psi_by_screw_periodicity(
+            df_base, screw_step
+        )
+        aggfunc = 'mean' if target == 'alpha' else 'min'
+        surface = make_surface(df_surface, aggfunc, target=target)
+
+    im = draw_chi_psi_heatmap(
+        ax_heatmap, surface, cmap,
+        left_label=left_label, xlabel_pad=-2
+    )
 
     ax_heatmap.set_xticks([0, 120, 240])
     ax_heatmap.set_yticks([0, 120, 240])
     ax_heatmap.tick_params(labelbottom=True, labelleft=True)
-    # ax_heatmap.tick_params(axis='y', labelrotation=90)
     apply_compact_style(ax_heatmap)
 
     cbar = fig.colorbar(
         im, ax=ax_heatmap,
-        # label='E (eV)',
-        ticks=[-1, -.5],
+        ticks=[-1, -.5] if target == 'e' else None,
         shrink=1, pad=0.18,
-        orientation='horizontal',location='bottom'
+        orientation='horizontal', location='bottom'
     )
     cbar.ax.tick_params(direction='in', length=5.5, width=.2)
     cbar.outline.set_linewidth(.6)
     cbar.outline.set_color('grey')
 
-    # ---------- Top: chi line cuts ----------
-    ax_chi = fig.add_subplot(gs[0, 0])
-
-    df_min_e = extract_energy_minimums(df_base, r_max=12)
-    screw_dir = infer_screw_direction(df_org)
-    df_cuts = expand_by_screw_periodicity(df_min_e, screw_step, screw_dir=screw_dir)
-    data = df_cuts[['phi1', 'phi2', 'chi', 'psi', 'e', 'r']].groupby(
-        ['chi', 'psi'], as_index=False).agg({'e': 'mean', 'r': 'mean'})
-
+    # ---------- Colormap for line cuts ----------
     base_cmap = plt.get_cmap(cmap)
-    cmap = mpl.colors.LinearSegmentedColormap.from_list(
-        'truncated_cmap', base_cmap(np.linspace(0.0, .4, 256)))
+    cmap_lines = mpl.colors.LinearSegmentedColormap.from_list(
+        'truncated_cmap',
+        base_cmap(np.linspace(0.0, .4, 256))
+    )
 
     x_chi, y_chi, x_psi, y_psi = text_pos[interaction]
 
+    quantity_label = r'$r_e$ (Å)' if target == 'r' else 'E (eV)'
+
+    # ---------- Top: chi line cuts ----------
+    ax_chi = fig.add_subplot(gs[0, 0])
+
     cut_vals_chi = np.asarray(psi_selection)
-    active_cuts_chi, norm_chi = plot_line_cuts(ax_chi, data, 'chi', 'psi', cut_vals_chi, cmap, 
-                                               orientation='horizontal')
+
+    active_cuts_chi, norm_chi = plot_line_cuts(
+        ax_chi, data, 'chi', 'psi',
+        cut_vals_chi, cmap_lines,
+        orientation='horizontal', target=target
+    )
 
     ax_chi.set_xticklabels([])
     if left_label:
-        ax_chi.set_ylabel('E (eV)', labelpad=1)
-    ax_chi.set_yticks([-1, -0.5])
-    ax_chi.set_xlim(0, 360)
-    # ax_chi.tick_params(axis='y', labelrotation=90)
+        ax_chi.set_ylabel(quantity_label, labelpad=1)
 
+    if target == 'e':
+        ax_chi.set_yticks([-1, -0.5])
+
+    ax_chi.set_xlim(0, 360)
 
     for idx, val in enumerate(active_cuts_chi):
-        ax_chi.text(x_chi, y_chi - idx * 0.15, f"$\\psi$={val}°",
-                    color=cmap(norm_chi(val)), fontsize=7, transform=ax_chi.transAxes,
-                    va='top', ha='left')
+        ax_chi.text(
+            x_chi, y_chi - idx * 0.15,
+            f"$\\psi$={val}°",
+            color=cmap_lines(norm_chi(val)),
+            fontsize=7, transform=ax_chi.transAxes,
+            va='top', ha='left'
+        )
+
     apply_compact_style(ax_chi, tick_width=0)
 
     # ---------- Right: psi line cuts ----------
     ax_psi = fig.add_subplot(gs[1, 1])
 
     cut_vals_psi = np.asarray(chi_selection[interaction])
-    active_cuts_psi, norm_psi = plot_line_cuts(ax_psi, data, 'psi', 'chi', cut_vals_psi, cmap, 
-                                               orientation='vertical')
+
+    active_cuts_psi, norm_psi = plot_line_cuts(
+        ax_psi, data, 'psi', 'chi',
+        cut_vals_psi, cmap_lines,
+        orientation='vertical', target=target
+    )
 
     ax_psi.set_ylabel('')
     ax_psi.set_yticklabels([])
-    ax_psi.set_xlabel('E (eV)', labelpad=10)
-    ax_psi.set_xticks([-1, -0.5])
+    ax_psi.set_xlabel(quantity_label, labelpad=10)
+
+    if target == 'e':
+        ax_psi.set_xticks([-1, -0.5])
+
     ax_psi.set_ylim(0, 360)
 
     for idx, val in enumerate(active_cuts_psi):
-        ax_psi.text(x_psi, y_psi - idx * 0.11, f"$\\chi$={val}°",
-                    color=cmap(norm_psi(val)), fontsize=7, transform=ax_psi.transAxes,
-                    va='top', ha='left')
+        ax_psi.text(
+            x_psi, y_psi - idx * 0.11,
+            f"$\\chi$={val}°",
+            color=cmap_lines(norm_psi(val)),
+            fontsize=7, transform=ax_psi.transAxes,
+            va='top', ha='left'
+        )
 
     apply_compact_style(ax_psi, tick_width=0)
     ax_psi.set_yticks([0, 90, 180, 270])
 
+    # ---------- Save ----------
     if save_path is not None:
-        plt.savefig(save_path / f'psi_chi_panel_{target}.pdf', bbox_inches='tight')
+        plt.savefig(
+            save_path / f'psi_chi_panel_{target}.pdf',
+            bbox_inches='tight'
+        )
+
     plt.show()
 
 # ======================================================================
