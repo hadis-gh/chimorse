@@ -307,10 +307,10 @@ def plot_ER(df, show_zoom_box=False, zoom_box=None,
 
         axes[1].legend(
             loc='lower right', frameon=True, framealpha=0.85,
-            edgecolor='none', fontsize=9, handlelength=1.4
+            edgecolor='none', fontsize=10, handlelength=1.4
         )
 
-    axes[1].set_xlabel(r'$r_{\mathrm{e}}$(Å)')
+    axes[1].set_xlabel(r'$r_{\mathrm{e}}$ (Å)')
     axes[1].set_ylabel(r'$E_{\mathrm{min}}$ (eV)')
 
     apply_style(axes[1], spine=True, grid=False, hide_top_right=False)
@@ -430,8 +430,8 @@ def plot_ER_raw_all(molecule, zero_zeta,
             alpha=.08, color=color, rasterized=True, zorder=current_z,
         )
 
-    ax.set_xlabel(r"$r_e$ (Å)")
-    ax.set_ylabel("D (eV)")
+    ax.set_xlabel(r"$r_{\mathrm{e}}$ (Å)")
+    ax.set_ylabel(r"$E_{\mathrm{min}}$ (eV)")
 
     plot_bounds = pd.concat(all_bounds, ignore_index=True)
     xlim = (
@@ -459,7 +459,7 @@ def plot_ER_raw_all(molecule, zero_zeta,
 
     ax.legend(
         loc="lower right", frameon=True, framealpha=0.85,
-        edgecolor="none", fontsize=9, handlelength=1.4,
+        edgecolor="none", fontsize=10, handlelength=1.4,
     )
 
     apply_style(ax, spine=True, grid=False, hide_top_right=False)
