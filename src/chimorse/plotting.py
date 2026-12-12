@@ -21,7 +21,7 @@ from .config import INTERACTION_CMAPS, PHI_COLORMAP
 from .analysis import (extract_energy_minimums, infer_screw_direction, expand_by_screw_periodicity,
                       expand_chi_psi_by_screw_periodicity, circular_distance_deg,
                       extract_energy_comparison, build_energy_table, build_full_energy_table,
-                      get_symm_chi)
+                      get_symm_chi, extract_zeta_profile)
 from .fourier import compute_harmonic_rmse_grid, create_matrix_lsqt_2d
 from .fitting import fit_alpha_values, prune_by_magnitude, print_modeling_information
 from .dataio import load_data
@@ -385,6 +385,282 @@ def plot_ER_orientations(df, orientations, color_by='chi', save_path=None):
     plt.show()
 
 # ----------------------------------------------------------------------
+
+def _draw_zeta_panel(
+    ax,
+    df,
+    interaction,
+    phi1=0.0,
+    phi2=0.0,
+    zeta_count=18,
+    zeta_step=1.5,
+    phi_step=100.0,
+    cmap_name="viridis",
+    norm=None,
+    r_range=(8.0, 11.0),
+    r_max=12.0,
+    interpolate=False,
+    show_zeta_labels=True,
+):
+    """Draw a single (r_e, zeta_total) scatter panel on ax."""
+    traj_df, best_df = extract_zeta_profile(
+        df,
+        phi1=phi1,
+        phi2=phi2,
+        zeta_count=zeta_count,
+        phi_step=phi_step,
+        zeta_step=zeta_step,
+        r_max=r_max,
+        interpolate=interpolate,
+    )
+    if traj_df.empty or best_df.empty:
+        raise ValueError(
+            f"No zeta profile data found for {interaction} at phi1={phi1}, phi2={phi2}"
+        )
+
+    cmap = plt.get_cmap(cmap_name)
+    if norm is None:
+        all_e = np.concatenate([traj_df["e"].to_numpy(), best_df["e"].to_numpy()])
+        norm = mpl.colors.Normalize(vmin=float(all_e.min()), vmax=float(all_e.max()))
+
+    ax.scatter(
+        traj_df["r"],
+        traj_df["zeta_total"],
+        c=traj_df["e"],
+        cmap=cmap,
+        norm=norm,
+        s=18,
+        alpha=0.85,
+        edgecolors="k",
+        linewidths=0.3,
+        zorder=10,
+        rasterized=True,
+    )
+
+    offsets = np.arange(zeta_count) * zeta_step
+    best_r = np.tile(best_df["r"].to_numpy(), zeta_count)
+    best_y = (best_df["zeta"].to_numpy()[None, :] + offsets[:, None]).ravel()
+    best_e = np.tile(best_df["e"].to_numpy(), zeta_count)
+
+    ax.scatter(
+        best_r,
+        best_y,
+        c=best_e,
+        cmap=cmap,
+        norm=norm,
+        s=20,
+        marker="^",
+        edgecolors="k",
+        linewidths=0.4,
+        zorder=20,
+        rasterized=True,
+    )
+
+    for i in range(zeta_count):
+        ax.axhline(
+            i * zeta_step,
+            color="k",
+            linestyle="--",
+            linewidth=0.6,
+            alpha=0.12,
+            zorder=0,
+        )
+
+    if r_range is not None:
+        ax.set_xlim(*r_range)
+    else:
+        r_all = np.concatenate([traj_df["r"].to_numpy(), best_df["r"].to_numpy()])
+        pad = max(0.2, 0.1 * (r_all.max() - r_all.min()))
+        ax.set_xlim(r_all.min() - pad, r_all.max() + pad)
+
+    ax.set_ylim(0, zeta_step * zeta_count)
+    ax.set_xlabel("Pair Distance (Å)")
+    ax.grid(axis="x", visible=True, color="k", linestyle="--", linewidth=0.6, alpha=0.12)
+    ax.grid(axis="y", visible=False)
+    ax.set_yticks(np.arange(0, zeta_step * (zeta_count + 1), zeta_step))
+    ax.set_yticklabels([])
+    apply_style(ax, spine=True, grid=False, hide_top_right=False)
+    ax.tick_params(axis="both", which="major", top=True, bottom=True, left=True, right=True,
+                   direction="in", length=4, width=0.6)
+
+    if show_zeta_labels:
+        x_min, x_max = ax.get_xlim()
+        x_label = x_min - 0.04 * (x_max - x_min)
+        for i in range(1, zeta_count + 1):
+            ax.text(
+                x_label,
+                i * zeta_step,
+                f"{i}",
+                ha="center",
+                va="center",
+                fontsize=8,
+                clip_on=False,
+                bbox=dict(facecolor="white", alpha=0.8, edgecolor="none", pad=0.5),
+            )
+
+    leg1 = plt.Line2D(
+        [0], [0], marker="o", color="w",
+        markerfacecolor=cmap(0.8), markersize=6,
+        markeredgecolor="k", markeredgewidth=0.4, linewidth=0,
+        label=fr"$\varphi_1={phi1:g}°, \varphi_2={phi2:g}°$",
+    )
+    leg2 = plt.Line2D(
+        [0], [0], marker="^", color="w",
+        markerfacecolor=cmap(0.2), markersize=6.5,
+        markeredgecolor="k", markeredgewidth=0.4, linewidth=0,
+        label=r"$r_{\mathrm{best}}$",
+    )
+    ax.legend(
+        handles=[leg1, leg2],
+        loc=(0.55, 0.72),
+        frameon=True,
+        framealpha=0.88,
+        edgecolor="none",
+        fontsize=8,
+        borderpad=0.25,
+    )
+    ax.set_zorder(ax.get_zorder())
+    ax.get_legend().set_zorder(30)
+    return norm
+
+# ----------------------------------------------------------------------
+
+def plot_zeta_configuration(
+    df,
+    interaction,
+    phi1=0.0,
+    phi2=0.0,
+    zeta_count=18,
+    zeta_step=1.5,
+    phi_step=100.0,
+    cmap_name="viridis",
+    e_range=(-1.5, -0.3),
+    r_range=(8.0, 11.0),
+    r_max=12.0,
+    interpolate=False,
+    show_zeta_labels=True,
+    save_path=None,
+):
+    """Plot optimal pair distance and binding energy along the axial displacement zeta."""
+    fig, ax = plt.subplots(figsize=(4.2, 4.8))
+    norm = mpl.colors.Normalize(*e_range) if e_range is not None else None
+
+    norm = _draw_zeta_panel(
+        ax,
+        df,
+        interaction=interaction,
+        phi1=phi1,
+        phi2=phi2,
+        zeta_count=zeta_count,
+        zeta_step=zeta_step,
+        phi_step=phi_step,
+        cmap_name=cmap_name,
+        norm=norm,
+        r_range=r_range,
+        r_max=r_max,
+        interpolate=interpolate,
+        show_zeta_labels=show_zeta_labels,
+    )
+
+    label_pad = 18 if show_zeta_labels else 6
+    ax.set_ylabel(fr"Height Displacement $\zeta$ ($L_{{E}}$ = {zeta_step:g} Å)", labelpad=label_pad)
+
+    sm = mpl.cm.ScalarMappable(norm=norm, cmap=plt.get_cmap(cmap_name))
+    sm.set_array([])
+    cbar = fig.colorbar(sm, ax=ax, pad=0.03, aspect=30)
+    cbar.set_label("Binding Energy (eV)")
+    cbar.ax.tick_params(direction="in", width=0.5)
+    cbar.outline.set_linewidth(0.5)
+    cbar.outline.set_color("gray")
+
+    plt.tight_layout()
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.mkdir(parents=True, exist_ok=True)
+        plt.savefig(save_path / f"zeta_{interaction}.pdf", bbox_inches="tight")
+    plt.show()
+
+# ----------------------------------------------------------------------
+
+def plot_dual_zeta_configuration(
+    dfs,
+    configs,
+    zeta_count=18,
+    zeta_step=1.5,
+    phi_step=100.0,
+    cmap_name="viridis",
+    e_range=(-1.5, -0.3),
+    r_range=(8.0, 11.0),
+    r_max=12.0,
+    interpolate=False,
+    show_zeta_labels=True,
+    save_path=None,
+):
+    """Plot two interaction zeta profiles side by side with a shared energy colorbar.
+
+    Args:
+        dfs (Mapping[str, pd.DataFrame]): Mapping of interaction key to loaded dataframe.
+        configs (Sequence[tuple[str, float, float]]): Two ``(interaction, phi1, phi2)`` tuples.
+    """
+    if len(configs) != 2:
+        raise ValueError("configs must contain exactly two (interaction, phi1, phi2) items")
+
+    if e_range is not None:
+        norm = mpl.colors.Normalize(*e_range)
+    else:
+        e_vals = []
+        for inter, p1, p2 in configs:
+            t_df, b_df = extract_zeta_profile(
+                dfs[inter], phi1=p1, phi2=p2, zeta_count=zeta_count,
+                phi_step=phi_step, zeta_step=zeta_step, r_max=r_max, interpolate=interpolate,
+            )
+            e_vals.extend([t_df["e"].to_numpy(), b_df["e"].to_numpy()])
+        all_e = np.concatenate(e_vals)
+        norm = mpl.colors.Normalize(vmin=float(all_e.min()), vmax=float(all_e.max()))
+
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(7.6, 4.8), sharey=True,
+        gridspec_kw={"wspace": 0.08},
+    )
+
+    for idx, (ax, (inter, p1, p2)) in enumerate(zip((ax1, ax2), configs)):
+        _draw_zeta_panel(
+            ax,
+            dfs[inter],
+            interaction=inter,
+            phi1=p1,
+            phi2=p2,
+            zeta_count=zeta_count,
+            zeta_step=zeta_step,
+            phi_step=phi_step,
+            cmap_name=cmap_name,
+            norm=norm,
+            r_range=r_range,
+            r_max=r_max,
+            interpolate=interpolate,
+            show_zeta_labels=(show_zeta_labels and idx == 0),
+        )
+        ax.set_title("a)" if idx == 0 else "b)", loc="left", fontsize=11)
+
+    label_pad = 18 if show_zeta_labels else 6
+    ax1.set_ylabel(fr"Height Displacement $\zeta$ ($L_{{E}}$ = {zeta_step:g} Å)", labelpad=label_pad)
+
+    sm = mpl.cm.ScalarMappable(norm=norm, cmap=plt.get_cmap(cmap_name))
+    sm.set_array([])
+    cbar = fig.colorbar(sm, ax=[ax1, ax2], pad=0.02, aspect=30)
+    cbar.set_label("Binding Energy (eV)")
+    cbar.ax.tick_params(direction="in", width=0.5)
+    cbar.outline.set_linewidth(0.5)
+    cbar.outline.set_color("gray")
+
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.mkdir(parents=True, exist_ok=True)
+        tag = f"{configs[0][0]}_{configs[1][0]}"
+        plt.savefig(save_path / f"zeta_{tag}.pdf", bbox_inches="tight")
+    plt.show()
+
+# ----------------------------------------------------------------------
 def plot_ER_raw_all(molecule, zero_zeta,
                     colors=INTERACTION_CMAPS,
                     choice_color=.58,
@@ -529,6 +805,89 @@ def plot_energy_surfaces(df, screw_step,
     plt.tight_layout()
     if save_path is not None:
         plt.savefig(save_path / f"energy_surface_{mode}.pdf", bbox_inches='tight')
+    plt.show()
+
+# ----------------------------------------------------------------------
+
+def plot_ropt_zeta_surfaces(
+    df,
+    screw_step,
+    mode="chi",
+    cmap_r="plasma",
+    cmap_zeta="twilight",
+    r_max=12.0,
+    interpolate=False,
+    save_path=None,
+):
+    """Plot optimal distance R_opt and axial displacement zeta surfaces at minimum energy,
+       matching the layout and styling of plot_energy_surfaces()."""
+    if "zeta" not in df.columns:
+        raise ValueError(
+            "plot_ropt_zeta_surfaces requires a 'zeta' column (load data with zero_zeta=False)"
+        )
+    if mode not in ("chi", "phi1", "phi"):
+        raise ValueError("mode must be 'chi' or 'phi1'")
+    mode = "phi1" if mode == "phi" else mode
+
+    df_min = extract_energy_minimums(df, r_max=r_max, interpolate=interpolate)
+    idx_best = df_min.groupby(["phi1", "phi2"], dropna=False)["e"].idxmin()
+    df_best = df_min.loc[idx_best]
+
+    columns = "chi" if mode == "chi" else "phi1"
+    piv_r = df_best.pivot_table(index="phi2", columns=columns, values="r")
+    piv_z = df_best.pivot_table(index="phi2", columns=columns, values="zeta")
+
+    R_chi, R_phi2 = build_energy_table(df, piv_r, screw_step)
+    Z_chi, Z_phi2 = build_energy_table(df, piv_z, screw_step)
+
+    fig, axes = plt.subplots(1, 2, figsize=(4.8, 2.8))
+
+    def plot_panel(ax, surface, title, cmap):
+        im = ax.imshow(
+            surface, origin="lower", aspect="equal", cmap=cmap,
+            extent=[0, 360, 0, 360],
+        )
+        ticks = [0, 120, 240, 360]
+        ax.set_xlabel(r"$\varphi_1$ (°)" if mode != "chi" else r"$\chi$ (°)")
+        ax.set_ylabel(r"$\varphi_2$ (°)" if mode != "chi" else r"$\varphi$ (°)")
+        ax.set_xticks(ticks)
+        ax.set_yticks(ticks)
+        ax.text(
+            0.04, 0.94, title, transform=ax.transAxes,
+            ha="left", va="top", fontsize=10,
+            bbox=dict(facecolor="white", alpha=0.25, edgecolor="none", pad=1.5),
+        )
+        apply_style(ax, spine=True, grid=False, hide_top_right=False)
+        return im
+
+    im1 = plot_panel(
+        axes[0], R_chi if mode == "chi" else R_phi2,
+        r"$r_{\mathrm{opt}}$", cmap_r,
+    )
+    im2 = plot_panel(
+        axes[1], Z_chi if mode == "chi" else Z_phi2,
+        r"$\zeta_{\mathrm{opt}}$", cmap_zeta,
+    )
+
+    cbar_labels = (r"$r$ (Å)", r"$\zeta$ (Å)")
+    for ax, im, cbar_label in zip(axes, (im1, im2), cbar_labels):
+        divider = make_axes_locatable(ax)
+        cax = divider.append_axes("top", size="6%", pad=0.1)
+        cbar = fig.colorbar(im, cax=cax, orientation="horizontal")
+        cax.xaxis.set_ticks_position("top")
+        cbar.ax.tick_params(direction="in", width=0.5)
+        cbar.outline.set_linewidth(0.5)
+        cbar.outline.set_color("gray")
+        cbar.ax.set_ylabel(
+            cbar_label, rotation=0, ha="right", va="center",
+            labelpad=5, fontsize=10,
+        )
+
+    plt.tight_layout()
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.mkdir(parents=True, exist_ok=True)
+        plt.savefig(save_path / f"ropt_zeta_surface_{mode}.pdf", bbox_inches="tight")
     plt.show()
 
 # ----------------------------------------------------------------------

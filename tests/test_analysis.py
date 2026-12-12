@@ -11,6 +11,7 @@ from chimorse.analysis import (
     infer_screw_direction,
     extract_energy_minimums,
     compute_energy_errors,
+    extract_zeta_profile,
 )
 
 
@@ -107,3 +108,21 @@ def test_compute_energy_errors_zero_for_identical_inputs():
     assert errors["E_rmse_2kBT"] == pytest.approx(0.0)
     assert errors["E_rmse_4kBT"] == pytest.approx(0.0)
     assert errors["E_rmse_relevant"] == pytest.approx(0.0)
+
+
+def test_extract_zeta_profile():
+    rows = []
+    for p1 in [0, 100, 200]:
+        for z in [0.0, 0.5]:
+            for r, e in [(8.5, -0.5), (9.0, -1.0 - 0.1 * z - 0.001 * p1), (9.5, -0.6)]:
+                rows.append(dict(phi1=p1, phi2=0, zeta=z, r=r, e=e, chi=p1, psi=p1))
+    df = pd.DataFrame(rows)
+
+    traj_df, best_df = extract_zeta_profile(
+        df, phi1=0, phi2=0, zeta_count=3, phi_step=100.0, zeta_step=1.5
+    )
+    assert len(traj_df) == 6
+    assert set(traj_df["zeta_index"]) == {0, 1, 2}
+    assert np.allclose(traj_df["r"], 9.0)
+    assert len(best_df) == 2
+    assert np.allclose(best_df["phi1"], 200)

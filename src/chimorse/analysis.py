@@ -87,6 +87,68 @@ def extract_energy_minimums(df, r_max=12, interpolate=True):
 
 # ----------------------------------------------------------------------
 
+def extract_zeta_profile(
+    df,
+    phi1=0.0,
+    phi2=0.0,
+    zeta_count=18,
+    phi_step=100.0,
+    zeta_step=1.5,
+    r_max=12.0,
+    interpolate=False,
+    tol=0.1,
+):
+    """Extract per-orientation radial minima along the helical screw trajectory and global best per zeta.
+
+    Args:
+        df (pd.DataFrame): Loaded interaction dataframe containing ``zeta``.
+        phi1 (float): Initial azimuthal angle of helix 1 (degrees).
+        phi2 (float): Fixed azimuthal angle of helix 2 (degrees).
+        zeta_count (int): Number of elementary axial steps along the helix.
+        phi_step (float): Azimuthal advance per axial step (degrees).
+        zeta_step (float): Axial displacement per step (Angstrom).
+        r_max (float): Maximum radial distance considered when locating minima.
+        interpolate (bool): If True, quadratically interpolate radial minima.
+        tol (float): Angular matching tolerance (degrees).
+
+    Returns:
+        tuple[pd.DataFrame, pd.DataFrame]:
+            - ``traj_df``: Minima along ``phi1_i = (phi1 + i * phi_step) % 360`` with
+              ``zeta_index`` and ``zeta_total = zeta + zeta_index * zeta_step``.
+            - ``best_df``: Global minimum-energy row across all ``(phi1, phi2)`` for each ``zeta``.
+    """
+    if "zeta" not in df.columns:
+        raise ValueError(
+            "extract_zeta_profile requires a 'zeta' column (load data with zero_zeta=False)"
+        )
+
+    df_min = extract_energy_minimums(df, r_max=r_max, interpolate=interpolate)
+    if df_min.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    phi2_mask = circular_distance_deg(df_min["phi2"].to_numpy(), phi2) < tol
+    df_phi2 = df_min.loc[phi2_mask]
+
+    frames = []
+    for i in range(zeta_count):
+        target_phi1 = (phi1 + i * phi_step) % 360.0
+        mask = circular_distance_deg(df_phi2["phi1"].to_numpy(), target_phi1) < tol
+        subset = df_phi2.loc[mask].copy()
+        if not subset.empty:
+            subset.sort_values("zeta", inplace=True)
+            subset["zeta_index"] = i
+            subset["zeta_total"] = subset["zeta"] + i * zeta_step
+            frames.append(subset)
+
+    traj_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+    best_idx = df_min.groupby("zeta", dropna=False)["e"].idxmin()
+    best_df = df_min.loc[best_idx].sort_values("zeta").reset_index(drop=True)
+
+    return traj_df, best_df
+
+# ----------------------------------------------------------------------
+
 def extract_energy_comparison(df_data, df_model, interpolate=True):
     """Align model and reference on the same grid and compare E, D, and r_e."""
     use_zeta = "zeta" in df_data.columns or "zeta" in df_model.columns
