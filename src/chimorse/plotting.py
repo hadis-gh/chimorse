@@ -388,8 +388,10 @@ def plot_ER_orientations(df, orientations, color_by='chi', save_path=None):
 def plot_ER_raw_all(molecule, zero_zeta,
                     colors=INTERACTION_CMAPS,
                     choice_color=.58,
-                    save_path=None):
-    """Plot the min/max E(r) envelope of minimum-energy curves for each interaction type."""
+                    save_path=None,
+                    zoom_box=None):
+    """Plot the min/max E(r) envelope of minimum-energy curves for each interaction type,
+       with optional zoom_box=(E_range, r_range)."""
 
     fig, ax = plt.subplots(figsize=(3.2, 2.8))
 
@@ -412,7 +414,7 @@ def plot_ER_raw_all(molecule, zero_zeta,
         bounds["max"] = gaussian_filter1d(bounds["max"], sigma=1)
 
         all_bounds.append(bounds)
-        current_z = interaction_sort[interaction]
+        current_z = interaction_sort.get(interaction, 0) + 1
 
         ax.plot(
             bounds["r"], bounds["min"],
@@ -440,12 +442,25 @@ def plot_ER_raw_all(molecule, zero_zeta,
     emin = plot_bounds["min"].min()
     ylim = (1.1 * emin, 0.1)
 
+    if zoom_box is not None:
+        custom_E_range, custom_r_range = zoom_box
+        if custom_E_range is not None:
+            ylim = custom_E_range
+        if custom_r_range is not None:
+            xlim = custom_r_range
+
+    if ylim[0] <= 0 <= ylim[1]:
+        ax.axhline(0, color="gray", lw=0.5, ls=":", alpha=0.7, zorder=0)
+
     ax.set_xlim(xlim)
     ax.set_ylim(ylim)
     ax.set_yticks(np.linspace(ylim[0], ylim[1], num=4))
     ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%.1f"))
 
-    ax.legend(loc="lower right", fontsize=10)
+    ax.legend(
+        loc="lower right", frameon=True, framealpha=0.85,
+        edgecolor="none", fontsize=9, handlelength=1.4,
+    )
 
     apply_style(ax, spine=True, grid=False, hide_top_right=False)
     ax.tick_params(width=0.4)
