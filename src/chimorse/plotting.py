@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import matplotlib.gridspec as gridspec
 from matplotlib.patches import Rectangle
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 from pathlib import Path
 from scipy.ndimage import gaussian_filter
 from scipy.ndimage import gaussian_filter1d
@@ -474,7 +475,7 @@ def plot_energy_surfaces(df, screw_step,
                     extent=[0, 360, 0, 360])
         ax.set_xlabel(r'$\varphi_1$ (°)' if mode!='chi' else r'$\chi$ (°)')
         ax.set_ylabel(r'$\varphi_2$ (°)' if mode!='chi' else r'$\varphi$ (°)')
-        ax.set_title(title)
+        # ax.set_title(title)
         apply_style(ax, spine=True, grid=False, hide_top_right=False)
         return im
 
@@ -482,8 +483,14 @@ def plot_energy_surfaces(df, screw_step,
     im2 = plot_panel(axes[1], E_min_chi if mode=='chi' else E_min_phi2, r'Energy surface ($r_{eq}$)', mode)
 
     for ax, im in zip(axes, (im1, im2)):
-        cbar = fig.colorbar(im, ax=ax, label='Binding Energy (eV)', shrink=0.76, pad=0.04)
-        cbar.ax.tick_params(direction='in')
+        divider = make_axes_locatable(ax)
+        cax = divider.append_axes("top", size="6%", pad=0.08)
+        cbar = fig.colorbar(im, cax=cax, orientation="horizontal")
+        cax.xaxis.set_ticks_position("top")
+        cbar.ax.tick_params(direction="in", width=0.5)
+        cbar.outline.set_linewidth(0.5)
+        cbar.outline.set_color("gray")
+        cbar.ax.set_ylabel("E (eV)", rotation=0, ha="right", va="center", labelpad=5, fontsize=10)
 
     plt.tight_layout()
     if save_path is not None:
