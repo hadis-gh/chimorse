@@ -125,15 +125,16 @@ def load_molecule_info(
 
 class FigureContext:
     """Resolve and create the output directory/file path for a given molecule and interaction."""
-    def __init__(self, base, molecule, data_type, interaction):
+    def __init__(self, base, molecule, data_type, zero_zeta, interaction):
         self.base = base
         self.molecule = molecule
         self.data_type = data_type
         self.interaction = interaction
+        self.zero_zeta = "zero_z" if zero_zeta else "all_z"
 
     def dir(self):
         """Return (creating if needed) the directory base/data_type/molecule/interaction."""
-        parts = [self.base, self.data_type, self.molecule, self.interaction]
+        parts = [self.base, self.data_type, self.molecule, self.zero_zeta, self.interaction]
 
         path = Path(*parts)
         path.mkdir(parents=True, exist_ok=True)
