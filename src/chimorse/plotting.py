@@ -65,7 +65,7 @@ def _select_sample_curve(df, row):
         "phi2": fr'$\varphi_2$={row["phi2"]:.0f}',
     }
     if "zeta" in group_cols:
-        labels["zeta"] = fr'$\zeta$={row["zeta"]}'
+        labels["zeta"] = fr'$\zeta$={row["zeta"]:.1f}'
 
     label = ", ".join(labels[col] for col in group_cols)
     return df.loc[mask], label
@@ -234,22 +234,30 @@ def plot_ER_model_compare(Er_raw, potential_models, phi_vals=(0, 0),
 
 # ----------------------------------------------------------------------
 
-def plot_ER(df, show_zoom_box=False, show_sample_curves=True, alpha_fit=False, save_path=None, vertical_r=None):
+def plot_ER(df, show_zoom_box=False, zoom_box=None,
+            show_sample_curves=True, alpha_fit=False, 
+            save_path=None, vertical_r=None):
     """Plot E(r) scatter for all data (left) and for the per-orientation minima (right),
        with optional zoom box and sample curves."""
-    alpha_dot = 0.002 if 'zeta' in df.columns else 0.02
+    alpha_dot = 0.01 if 'zeta' in df.columns else 0.02
 
     E_min_df = extract_energy_minimums(df, r_max=12, interpolate=False)
 
     zoom_E_range = extract_ER_range(E_min_df, 'e')
     zoom_r_range = extract_ER_range(E_min_df, 'r')
+    if zoom_box is not None:
+        custom_E_range, custom_r_range = zoom_box
+        if custom_E_range is not None:
+            zoom_E_range = custom_E_range
+        if custom_r_range is not None:
+            zoom_r_range = custom_r_range
 
     rect = Rectangle(
         (zoom_r_range[0], zoom_E_range[0]),
         zoom_r_range[1] - zoom_r_range[0],
         zoom_E_range[1] - zoom_E_range[0],
         linewidth=0.8, edgecolor='0.3',
-        facecolor='0.9', alpha=0.4, linestyle='--'
+        facecolor='0.9', alpha=0.4, linestyle='--', zorder=3
     )
 
     fig, axes = plt.subplots(1, 2, figsize=(7, 2.8))
@@ -262,6 +270,7 @@ def plot_ER(df, show_zoom_box=False, show_sample_curves=True, alpha_fit=False, s
         )
 
     # ---------- Left ----------
+    axes[0].axhline(0, color='gray', lw=0.5, ls=':', alpha=0.7, zorder=0)
     scatter_min(axes[0], df)
     if show_zoom_box:
         axes[0].add_patch(rect)
@@ -271,15 +280,14 @@ def plot_ER(df, show_zoom_box=False, show_sample_curves=True, alpha_fit=False, s
             0.95, 0.95, fr'$r={vertical_r}$',
             transform=axes[0].transAxes, ha='right', va='top',
             fontsize=9, color='green',
-            bbox=dict(facecolor='white', alpha=1, edgecolor='green')
+            bbox=dict(facecolor='white', alpha=0.9, edgecolor='green', linewidth=0.6)
         )
 
     axes[0].set_xlabel('Pair Distance (Å)')
     axes[0].set_ylabel('Binding Energy (eV)')
-    axes[0].set_xlim(extract_ER_range(df, 'r'))
+    # axes[0].set_xlim(extract_ER_range(df, 'r'))
+    axes[0].set_xlim(6, 12.5)
     axes[0].set_ylim(-3, 25)
-    for location in ['left', 'right', 'top', 'bottom']:
-        axes[0].spines[location].set_linewidth(0.4)
 
     apply_style(axes[0], spine=True, grid=False, hide_top_right=False)
     axes[0].tick_params(width=0.4)
@@ -297,14 +305,18 @@ def plot_ER(df, show_zoom_box=False, show_sample_curves=True, alpha_fit=False, s
         axes[1].plot(line_low['r'], line_low['e'], lw=1.0, color="#301592FF", label=label_low)
         axes[1].plot(line_high['r'], line_high['e'], lw=1.0, color="#D48C51FF", label=label_high)
 
-        axes[1].legend(loc='lower right')
+        axes[1].legend(
+            loc='lower right', frameon=True, framealpha=0.85,
+            edgecolor='none', fontsize=9, handlelength=1.4
+        )
 
-    axes[1].set_xlabel('Pair Distance (Å)')
+    axes[1].set_xlabel(r'$r_{\mathrm{e}}$(Å)')
+    axes[1].set_ylabel(r'$E_{\mathrm{min}}$ (eV)')
 
     apply_style(axes[1], spine=True, grid=False, hide_top_right=False)
     axes[1].tick_params(width=0.4)
 
-    if show_zoom_box:
+    if show_zoom_box or zoom_box is not None:
         axes[1].set_xlim(*zoom_r_range)
         axes[1].set_ylim(*zoom_E_range)
 
@@ -468,23 +480,30 @@ def plot_energy_surfaces(df, screw_step,
     E_fix_chi, E_fix_phi2 = build_energy_table(df, piv_fix, screw_step)
     E_min_chi, E_min_phi2 = build_energy_table(df, piv_min, screw_step)
 
-    fig, axes = plt.subplots(1, 2, figsize=(6, 2.8))
+    fig, axes = plt.subplots(1, 2, figsize=(4.8, 2.8))
 
     def plot_panel(ax, E, title, mode):
         im = ax.imshow(E, origin='lower', aspect='equal', cmap=cmap,
                     extent=[0, 360, 0, 360])
+        ticks = [0, 120, 240, 360]
         ax.set_xlabel(r'$\varphi_1$ (°)' if mode!='chi' else r'$\chi$ (°)')
         ax.set_ylabel(r'$\varphi_2$ (°)' if mode!='chi' else r'$\varphi$ (°)')
-        # ax.set_title(title)
+        ax.set_xticks(ticks)
+        ax.set_yticks(ticks)
+        ax.text(
+            0.04, 0.94, title, transform=ax.transAxes,
+            ha="left", va="top", fontsize=10,
+            bbox=dict(facecolor="white", alpha=0.25, edgecolor="none", pad=1.5),
+        )
         apply_style(ax, spine=True, grid=False, hide_top_right=False)
         return im
 
-    im1 = plot_panel(axes[0], E_fix_chi if mode=='chi' else E_fix_phi2, f'Energy surface (r = {fix_r})', mode)
-    im2 = plot_panel(axes[1], E_min_chi if mode=='chi' else E_min_phi2, r'Energy surface ($r_{eq}$)', mode)
+    im1 = plot_panel(axes[0], E_fix_chi if mode=='chi' else E_fix_phi2, f'$r = {fix_r}$ Å', mode)
+    im2 = plot_panel(axes[1], E_min_chi if mode=='chi' else E_min_phi2, r'$r_{\mathrm{eq}}$', mode)
 
     for ax, im in zip(axes, (im1, im2)):
         divider = make_axes_locatable(ax)
-        cax = divider.append_axes("top", size="6%", pad=0.08)
+        cax = divider.append_axes("top", size="6%", pad=0.1)
         cbar = fig.colorbar(im, cax=cax, orientation="horizontal")
         cax.xaxis.set_ticks_position("top")
         cbar.ax.tick_params(direction="in", width=0.5)
