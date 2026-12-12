@@ -32,6 +32,10 @@ REFERENCE_DATASETS = {
         molecule_id="PA",
         record_or_doi="10.5281/zenodo.21904448",
     ),
+    "PP1": DatasetSpec(
+        molecule_id="PP1",
+        record_or_doi="10.5281/zenodo.21904448",
+    ),
 }
 
 # ----------------------------------------------------------------------
