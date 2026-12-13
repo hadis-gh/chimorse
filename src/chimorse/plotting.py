@@ -13,6 +13,7 @@ import matplotlib.ticker as mticker
 import matplotlib.gridspec as gridspec
 from matplotlib.patches import Rectangle
 from mpl_toolkits.axes_grid1 import make_axes_locatable
+from collections.abc import Mapping
 from pathlib import Path
 from scipy.ndimage import gaussian_filter
 from scipy.ndimage import gaussian_filter1d
@@ -386,6 +387,23 @@ def plot_ER_orientations(df, orientations, color_by='chi', save_path=None):
 
 # ----------------------------------------------------------------------
 
+def _parse_selected_config(selected_config, phi1=0.0, phi2=0.0):
+    """Resolve phi1 and phi2 from selected_config (dict, list of dicts, or tuple) or defaults."""
+    if selected_config is None:
+        return float(phi1), float(phi2)
+    cfg = selected_config
+    if isinstance(cfg, (list, tuple)):
+        if len(cfg) == 2 and not isinstance(cfg[0], Mapping):
+            return float(cfg[0]), float(cfg[1])
+        cfg = cfg[0]
+    if isinstance(cfg, Mapping):
+        return float(cfg["phi1"]), float(cfg["phi2"])
+    raise ValueError(
+        "selected_config must be a {'phi1': ..., 'phi2': ...} dict, a list of such dicts, or (phi1, phi2)"
+    )
+
+# ----------------------------------------------------------------------
+
 def _draw_zeta_panel(
     ax,
     df,
@@ -395,7 +413,7 @@ def _draw_zeta_panel(
     zeta_count=18,
     zeta_step=1.5,
     phi_step=100.0,
-    cmap_name="viridis",
+    cmap="viridis",
     norm=None,
     r_range=(8.0, 11.0),
     r_max=12.0,
@@ -418,7 +436,7 @@ def _draw_zeta_panel(
             f"No zeta profile data found for {interaction} at phi1={phi1}, phi2={phi2}"
         )
 
-    cmap = plt.get_cmap(cmap_name)
+    cmap = plt.get_cmap(cmap)
     if norm is None:
         all_e = np.concatenate([traj_df["e"].to_numpy(), best_df["e"].to_numpy()])
         norm = mpl.colors.Normalize(vmin=float(all_e.min()), vmax=float(all_e.max()))
@@ -500,19 +518,19 @@ def _draw_zeta_panel(
 
     leg1 = plt.Line2D(
         [0], [0], marker="o", color="w",
-        markerfacecolor=cmap(0.8), markersize=6,
+        markerfacecolor=cmap(0.75), markersize=6,
         markeredgecolor="k", markeredgewidth=0.4, linewidth=0,
         label=fr"$\varphi_1={phi1:g}°, \varphi_2={phi2:g}°$",
     )
     leg2 = plt.Line2D(
         [0], [0], marker="^", color="w",
-        markerfacecolor=cmap(0.2), markersize=6.5,
+        markerfacecolor=cmap(0.15), markersize=6.5,
         markeredgecolor="k", markeredgewidth=0.4, linewidth=0,
         label=r"$r_{\mathrm{best}}$",
     )
     ax.legend(
         handles=[leg1, leg2],
-        loc=(0.55, 0.72),
+        loc=(0.52, 0.72),
         frameon=True,
         framealpha=0.88,
         edgecolor="none",
@@ -528,13 +546,14 @@ def _draw_zeta_panel(
 def plot_zeta_configuration(
     df,
     interaction,
+    selected_config=None,
     phi1=0.0,
     phi2=0.0,
+    colors=INTERACTION_CMAPS,
     zeta_count=18,
     zeta_step=1.5,
     phi_step=100.0,
-    cmap_name="viridis",
-    e_range=(-1.5, -0.3),
+    e_range=None,
     r_range=(8.0, 11.0),
     r_max=12.0,
     interpolate=False,
@@ -542,7 +561,10 @@ def plot_zeta_configuration(
     save_path=None,
 ):
     """Plot optimal pair distance and binding energy along the axial displacement zeta."""
-    fig, ax = plt.subplots(figsize=(4.2, 4.8))
+    phi1, phi2 = _parse_selected_config(selected_config, phi1=phi1, phi2=phi2)
+    cmap = plt.get_cmap(colors[interaction])
+
+    fig, ax = plt.subplots(figsize=(3.4, 4.5))
     norm = mpl.colors.Normalize(*e_range) if e_range is not None else None
 
     norm = _draw_zeta_panel(
@@ -554,7 +576,7 @@ def plot_zeta_configuration(
         zeta_count=zeta_count,
         zeta_step=zeta_step,
         phi_step=phi_step,
-        cmap_name=cmap_name,
+        cmap=cmap,
         norm=norm,
         r_range=r_range,
         r_max=r_max,
@@ -565,99 +587,22 @@ def plot_zeta_configuration(
     label_pad = 18 if show_zeta_labels else 6
     ax.set_ylabel(fr"Height Displacement $\zeta$ ($L_{{E}}$ = {zeta_step:g} Å)", labelpad=label_pad)
 
-    sm = mpl.cm.ScalarMappable(norm=norm, cmap=plt.get_cmap(cmap_name))
+    sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
     sm.set_array([])
-    cbar = fig.colorbar(sm, ax=ax, pad=0.03, aspect=30)
-    cbar.set_label("Binding Energy (eV)")
+    divider = make_axes_locatable(ax)
+    cax = divider.append_axes("top", size="3.5%", pad=0.1)
+    cbar = fig.colorbar(sm, cax=cax, orientation="horizontal")
+    cax.xaxis.set_ticks_position("top")
     cbar.ax.tick_params(direction="in", width=0.5)
     cbar.outline.set_linewidth(0.5)
     cbar.outline.set_color("gray")
+    cbar.ax.set_ylabel("E (eV)", rotation=0, ha="right", va="center", labelpad=5, fontsize=10)
 
     plt.tight_layout()
     if save_path is not None:
         save_path = Path(save_path)
         save_path.mkdir(parents=True, exist_ok=True)
         plt.savefig(save_path / f"zeta_{interaction}.pdf", bbox_inches="tight")
-    plt.show()
-
-# ----------------------------------------------------------------------
-
-def plot_dual_zeta_configuration(
-    dfs,
-    configs,
-    zeta_count=18,
-    zeta_step=1.5,
-    phi_step=100.0,
-    cmap_name="viridis",
-    e_range=(-1.5, -0.3),
-    r_range=(8.0, 11.0),
-    r_max=12.0,
-    interpolate=False,
-    show_zeta_labels=True,
-    save_path=None,
-):
-    """Plot two interaction zeta profiles side by side with a shared energy colorbar.
-
-    Args:
-        dfs (Mapping[str, pd.DataFrame]): Mapping of interaction key to loaded dataframe.
-        configs (Sequence[tuple[str, float, float]]): Two ``(interaction, phi1, phi2)`` tuples.
-    """
-    if len(configs) != 2:
-        raise ValueError("configs must contain exactly two (interaction, phi1, phi2) items")
-
-    if e_range is not None:
-        norm = mpl.colors.Normalize(*e_range)
-    else:
-        e_vals = []
-        for inter, p1, p2 in configs:
-            t_df, b_df = extract_zeta_profile(
-                dfs[inter], phi1=p1, phi2=p2, zeta_count=zeta_count,
-                phi_step=phi_step, zeta_step=zeta_step, r_max=r_max, interpolate=interpolate,
-            )
-            e_vals.extend([t_df["e"].to_numpy(), b_df["e"].to_numpy()])
-        all_e = np.concatenate(e_vals)
-        norm = mpl.colors.Normalize(vmin=float(all_e.min()), vmax=float(all_e.max()))
-
-    fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(7.6, 4.8), sharey=True,
-        gridspec_kw={"wspace": 0.08},
-    )
-
-    for idx, (ax, (inter, p1, p2)) in enumerate(zip((ax1, ax2), configs)):
-        _draw_zeta_panel(
-            ax,
-            dfs[inter],
-            interaction=inter,
-            phi1=p1,
-            phi2=p2,
-            zeta_count=zeta_count,
-            zeta_step=zeta_step,
-            phi_step=phi_step,
-            cmap_name=cmap_name,
-            norm=norm,
-            r_range=r_range,
-            r_max=r_max,
-            interpolate=interpolate,
-            show_zeta_labels=(show_zeta_labels and idx == 0),
-        )
-        ax.set_title("a)" if idx == 0 else "b)", loc="left", fontsize=11)
-
-    label_pad = 18 if show_zeta_labels else 6
-    ax1.set_ylabel(fr"Height Displacement $\zeta$ ($L_{{E}}$ = {zeta_step:g} Å)", labelpad=label_pad)
-
-    sm = mpl.cm.ScalarMappable(norm=norm, cmap=plt.get_cmap(cmap_name))
-    sm.set_array([])
-    cbar = fig.colorbar(sm, ax=[ax1, ax2], pad=0.02, aspect=30)
-    cbar.set_label("Binding Energy (eV)")
-    cbar.ax.tick_params(direction="in", width=0.5)
-    cbar.outline.set_linewidth(0.5)
-    cbar.outline.set_color("gray")
-
-    if save_path is not None:
-        save_path = Path(save_path)
-        save_path.mkdir(parents=True, exist_ok=True)
-        tag = f"{configs[0][0]}_{configs[1][0]}"
-        plt.savefig(save_path / f"zeta_{tag}.pdf", bbox_inches="tight")
     plt.show()
 
 # ----------------------------------------------------------------------
