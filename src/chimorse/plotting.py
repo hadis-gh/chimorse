@@ -700,23 +700,33 @@ def plot_ER_raw_all(molecule, zero_zeta,
 # ======================================================================
 
 def plot_energy_surfaces(df, screw_step,
-                         mode="chi", cmap="plasma", save_path=None, fix_r=9):
+                         mode="chi", cmap="plasma", 
+                         fix_r=None,
+                         save_path=None, 
+                         ):
     """Plot energy surfaces at fixed r and at the minimum energy, in the chi or phi1 frame."""
     if mode not in ('chi', 'phi1', 'phi'):
         raise ValueError("mode must be 'chi' or 'phi1'")
     mode = 'phi1' if mode == 'phi' else mode
-
-    tol = 1e-6
-    df_fix = df[(df['r'] > fix_r - tol) &
-                  (df['r'] < fix_r + tol)]
     columns='chi' if mode=='chi' else 'phi1'
-    piv_fix = df_fix.pivot_table(index='phi2', columns=columns, values='e')
+
     piv_min = df.pivot_table(index='phi2', columns=columns, values='e', aggfunc='min')
 
-    E_fix_chi, E_fix_phi2 = build_energy_table(df, piv_fix, screw_step)
-    E_min_chi, E_min_phi2 = build_energy_table(df, piv_min, screw_step)
+    if fix_r is not None:
+        tol = 1e-6
+        df_fix = df[(df['r'] > fix_r - tol) &
+                    (df['r'] < fix_r + tol)]
+        piv_fix = df_fix.pivot_table(index='phi2', columns=columns, values='e')
+        df = df_fix
+        piv = piv_fix
+        label = f'$r = {fix_r}$ Å'
+    else:
+        piv = piv_min
+        label = r'$E_{\mathrm{min}}$'
+        
+    E_chi, E_phi2 = build_energy_table(df, piv, screw_step)
 
-    fig, axes = plt.subplots(1, 2, figsize=(4.8, 2.8))
+    fig, ax = plt.subplots(1, 1, figsize=(2.4, 2.8))
 
     def plot_panel(ax, E, title, mode):
         im = ax.imshow(E, origin='lower', aspect='equal', cmap=cmap,
@@ -729,27 +739,26 @@ def plot_energy_surfaces(df, screw_step,
         ax.text(
             0.04, 0.94, title, transform=ax.transAxes,
             ha="left", va="top", fontsize=10,
-            bbox=dict(facecolor="white", alpha=0.25, edgecolor="none", pad=1.5),
+            bbox=dict(facecolor="white", alpha=0.55, edgecolor="none", pad=1.5),
         )
         apply_style(ax, spine=True, grid=False, hide_top_right=False)
         return im
 
-    im1 = plot_panel(axes[0], E_fix_chi if mode=='chi' else E_fix_phi2, f'$r = {fix_r}$ Å', mode)
-    im2 = plot_panel(axes[1], E_min_chi if mode=='chi' else E_min_phi2, r'$r_{\mathrm{eq}}$', mode)
+    im = plot_panel(ax, E_chi if mode=='chi' else E_phi2, label, mode)
 
-    for ax, im in zip(axes, (im1, im2)):
-        divider = make_axes_locatable(ax)
-        cax = divider.append_axes("top", size="6%", pad=0.1)
-        cbar = fig.colorbar(im, cax=cax, orientation="horizontal")
-        cax.xaxis.set_ticks_position("top")
-        cbar.ax.tick_params(direction="in", width=0.5)
-        cbar.outline.set_linewidth(0.5)
-        cbar.outline.set_color("gray")
-        cbar.ax.set_ylabel("E (eV)", rotation=0, ha="right", va="center", labelpad=5, fontsize=10)
+    divider = make_axes_locatable(ax)
+    cax = divider.append_axes("top", size="6%", pad=0.1)
+    cbar = fig.colorbar(im, cax=cax, orientation="horizontal")
+    cax.xaxis.set_ticks_position("top")
+    cbar.ax.tick_params(direction="in", width=0.5)
+    cbar.outline.set_linewidth(0.5)
+    cbar.outline.set_color("gray")
+    cbar.ax.set_ylabel("E (eV)", rotation=0, ha="right", va="center", labelpad=5, fontsize=10)
 
     plt.tight_layout()
     if save_path is not None:
-        plt.savefig(save_path / f"energy_surface_{mode}.pdf", bbox_inches='tight')
+        save_name = f"energy_surface_{mode}_{fix_r}.pdf" if fix_r is not None else f"energy_surface_{mode}_{fix_r}.pdf"
+        plt.savefig(save_path / save_name, bbox_inches='tight')
     plt.show()
 
 # ----------------------------------------------------------------------
