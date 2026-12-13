@@ -744,7 +744,7 @@ def plot_angular_surfaces(
             save_tag = "emin"
         cbar_label = "E (eV)"
         cmap_use = "plasma" if cmap is None else cmap
-        vmin, vmax = None, None
+        norm, cbar_ticks, sm_cbar = None, None, None
     else:
         df_min = extract_energy_minimums(df, r_max=r_max, interpolate=interpolate)
         idx_best = df_min.groupby(["phi1", "phi2"], dropna=False)["e"].idxmin()
@@ -756,7 +756,7 @@ def plot_angular_surfaces(
             label = r"$r_{\mathrm{e}}$"
             cbar_label = r"$r_{\mathrm{e}}$ (Å)"
             cmap_use = "plasma" if cmap is None else cmap
-            vmin, vmax = None, None
+            norm, cbar_ticks, sm_cbar = None, None, None
             save_tag = "re"
         else:
             if "zeta" not in df.columns:
@@ -766,11 +766,23 @@ def plot_angular_surfaces(
             piv = df_best.pivot_table(index="phi2", columns=columns, values="zeta")
             label = r"$\zeta_{\mathrm{opt}}$"
             cbar_label = r"$\zeta$ (Å)"
-            cmap_use = "twilight" if cmap is None else cmap
+            cmap_use = plt.get_cmap("twilight" if cmap is None else cmap)
             z_vals = np.sort(df["zeta"].dropna().unique())
-            dz = float(np.diff(z_vals).min()) if len(z_vals) > 1 else 0.0
-            vmin = float(z_vals.min())
-            vmax = float(z_vals.max() + dz) if dz > 0 else None
+            n_z = len(z_vals)
+            dz = float(np.diff(z_vals).min()) if n_z > 1 else 0.0
+            z_min = float(z_vals.min())
+            z_max = float(z_vals.max())
+            z_period = float(z_max + dz) if dz > 0 else z_max
+            norm = mpl.colors.Normalize(vmin=z_min, vmax=z_max)
+            if dz > 0:
+                cbar_ticks = [round(z_min, 2), round(0.5 * (z_min + z_period), 2), round(z_period, 2)]
+                sm_cbar = mpl.cm.ScalarMappable(
+                    norm=mpl.colors.Normalize(vmin=z_min, vmax=z_period),
+                    cmap=cmap_use,
+                )
+                sm_cbar.set_array([])
+            else:
+                cbar_ticks, sm_cbar = None, None
             save_tag = "zeta"
 
     S_chi, S_phi2 = build_energy_table(df_ref, piv, screw_step)
@@ -783,8 +795,7 @@ def plot_angular_surfaces(
         origin="lower",
         aspect="equal",
         cmap=cmap_use,
-        vmin=vmin,
-        vmax=vmax,
+        norm=norm,
         extent=[0, 360, 0, 360],
     )
     ticks = [0, 120, 240, 360]
@@ -801,7 +812,12 @@ def plot_angular_surfaces(
 
     divider = make_axes_locatable(ax)
     cax = divider.append_axes("top", size="6%", pad=0.1)
-    cbar = fig.colorbar(im, cax=cax, orientation="horizontal")
+    cbar = fig.colorbar(
+        im if sm_cbar is None else sm_cbar,
+        cax=cax, orientation="horizontal", ticks=cbar_ticks,
+    )
+    if cbar_ticks is not None:
+        cbar.minorticks_off()
     cax.xaxis.set_ticks_position("top")
     cbar.ax.tick_params(direction="in", width=0.5)
     cbar.outline.set_linewidth(0.5)
