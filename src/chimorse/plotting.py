@@ -474,16 +474,6 @@ def _draw_zeta_panel(
         rasterized=True,
     )
 
-    for i in range(zeta_count):
-        ax.axhline(
-            i * zeta_step,
-            color="k",
-            linestyle="--",
-            linewidth=0.6,
-            alpha=0.12,
-            zorder=0,
-        )
-
     if r_range is not None:
         ax.set_xlim(*r_range)
     else:
@@ -493,7 +483,8 @@ def _draw_zeta_panel(
 
     ax.set_ylim(0, zeta_step * zeta_count)
     ax.set_xlabel("Pair Distance (Å)")
-    ax.grid(axis="x", visible=True, color="k", linestyle="--", linewidth=0.6, alpha=0.12)
+    # ax.grid(axis="x", visible=True, color="0.75", linestyle=":", linewidth=0.5, alpha=0.5)
+    ax.grid(axis="x", visible=False)
     ax.grid(axis="y", visible=False)
     ax.set_yticks(np.arange(0, zeta_step * (zeta_count + 1), zeta_step))
     ax.set_yticklabels([])
