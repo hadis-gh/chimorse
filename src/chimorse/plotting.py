@@ -329,7 +329,7 @@ def plot_ER(df, show_zoom_box=False, zoom_box=None,
 
 # ----------------------------------------------------------------------
 
-def plot_ER_orientations(df, orientations, color_by='chi', save_path=None):
+def plot_ER_orientations(df, orientations=None, color_by='chi', save_path=None):
     """Scatter the minimum-energy E(r) points colored by chi/phi1/phi2, 
        with optional highlighted orientation curves."""
     fig, ax = plt.subplots(figsize=(3.8, 2.8))
@@ -699,52 +699,105 @@ def plot_ER_raw_all(molecule, zero_zeta,
 # Energy surface plots
 # ======================================================================
 
-def plot_energy_surfaces(df, screw_step,
-                         mode="chi", cmap="plasma", 
-                         fix_r=None,
-                         save_path=None, 
-                         ):
-    """Plot energy surfaces at fixed r and at the minimum energy, in the chi or phi1 frame."""
-    if mode not in ('chi', 'phi1', 'phi'):
+def plot_angular_surfaces(
+    df,
+    screw_step,
+    target="e",
+    mode="chi",
+    cmap=None,
+    fix_r=None,
+    r_max=12.0,
+    interpolate=False,
+    save_path=None,
+):
+    """Plot a single angular surface for energy ('e'), equilibrium distance ('r'), or axial offset ('zeta'),
+       in the chi or phi1 frame."""
+    if mode not in ("chi", "phi1", "phi"):
         raise ValueError("mode must be 'chi' or 'phi1'")
-    mode = 'phi1' if mode == 'phi' else mode
-    columns='chi' if mode=='chi' else 'phi1'
+    mode = "phi1" if mode == "phi" else mode
+    columns = "chi" if mode == "chi" else "phi1"
 
-    piv_min = df.pivot_table(index='phi2', columns=columns, values='e', aggfunc='min')
+    target_map = {
+        "e": "e",
+        "energy": "e",
+        "r": "r",
+        "re": "r",
+        "ropt": "r",
+        "zeta": "zeta",
+    }
+    if target not in target_map:
+        raise ValueError("target must be one of 'e', 'r', or 'zeta'")
+    target_col = target_map[target]
 
-    if fix_r is not None:
-        tol = 1e-6
-        df_fix = df[(df['r'] > fix_r - tol) &
-                    (df['r'] < fix_r + tol)]
-        piv_fix = df_fix.pivot_table(index='phi2', columns=columns, values='e')
-        df = df_fix
-        piv = piv_fix
-        label = f'$r = {fix_r}$ Å'
+    if target_col == "e":
+        if fix_r is not None:
+            tol = 1e-6
+            df_fix = df[(df["r"] > fix_r - tol) & (df["r"] < fix_r + tol)]
+            piv = df_fix.pivot_table(index="phi2", columns=columns, values="e")
+            df_ref = df_fix
+            label = f"$r = {fix_r}$ Å"
+            save_tag = f"e_r{fix_r}"
+        else:
+            piv = df.pivot_table(index="phi2", columns=columns, values="e", aggfunc="min")
+            df_ref = df
+            label = r"$E_{\mathrm{min}}$"
+            save_tag = "emin"
+        cbar_label = "E (eV)"
+        cmap_use = "plasma" if cmap is None else cmap
+        vmin, vmax = None, None
     else:
-        piv = piv_min
-        label = r'$E_{\mathrm{min}}$'
-        
-    E_chi, E_phi2 = build_energy_table(df, piv, screw_step)
+        df_min = extract_energy_minimums(df, r_max=r_max, interpolate=interpolate)
+        idx_best = df_min.groupby(["phi1", "phi2"], dropna=False)["e"].idxmin()
+        df_best = df_min.loc[idx_best]
+        df_ref = df
+
+        if target_col == "r":
+            piv = df_best.pivot_table(index="phi2", columns=columns, values="r")
+            label = r"$r_{\mathrm{e}}$"
+            cbar_label = r"$r_{\mathrm{e}}$ (Å)"
+            cmap_use = "plasma" if cmap is None else cmap
+            vmin, vmax = None, None
+            save_tag = "re"
+        else:
+            if "zeta" not in df.columns:
+                raise ValueError(
+                    "target='zeta' requires a 'zeta' column (load data with zero_zeta=False)"
+                )
+            piv = df_best.pivot_table(index="phi2", columns=columns, values="zeta")
+            label = r"$\zeta_{\mathrm{opt}}$"
+            cbar_label = r"$\zeta$ (Å)"
+            cmap_use = "twilight" if cmap is None else cmap
+            z_vals = np.sort(df["zeta"].dropna().unique())
+            dz = float(np.diff(z_vals).min()) if len(z_vals) > 1 else 0.0
+            vmin = float(z_vals.min())
+            vmax = float(z_vals.max() + dz) if dz > 0 else None
+            save_tag = "zeta"
+
+    S_chi, S_phi2 = build_energy_table(df_ref, piv, screw_step)
+    surface = S_chi if mode == "chi" else S_phi2
 
     fig, ax = plt.subplots(1, 1, figsize=(2.4, 2.8))
 
-    def plot_panel(ax, E, title, mode):
-        im = ax.imshow(E, origin='lower', aspect='equal', cmap=cmap,
-                    extent=[0, 360, 0, 360])
-        ticks = [0, 120, 240, 360]
-        ax.set_xlabel(r'$\varphi_1$ (°)' if mode!='chi' else r'$\chi$ (°)')
-        ax.set_ylabel(r'$\varphi_2$ (°)' if mode!='chi' else r'$\varphi$ (°)')
-        ax.set_xticks(ticks)
-        ax.set_yticks(ticks)
-        ax.text(
-            0.04, 0.94, title, transform=ax.transAxes,
-            ha="left", va="top", fontsize=10,
-            bbox=dict(facecolor="white", alpha=0.55, edgecolor="none", pad=1.5),
-        )
-        apply_style(ax, spine=True, grid=False, hide_top_right=False)
-        return im
-
-    im = plot_panel(ax, E_chi if mode=='chi' else E_phi2, label, mode)
+    im = ax.imshow(
+        surface,
+        origin="lower",
+        aspect="equal",
+        cmap=cmap_use,
+        vmin=vmin,
+        vmax=vmax,
+        extent=[0, 360, 0, 360],
+    )
+    ticks = [0, 120, 240, 360]
+    ax.set_xlabel(r"$\varphi_1$ (°)" if mode != "chi" else r"$\chi$ (°)")
+    ax.set_ylabel(r"$\varphi_2$ (°)" if mode != "chi" else r"$\varphi$ (°)")
+    ax.set_xticks(ticks)
+    ax.set_yticks(ticks)
+    ax.text(
+        0.04, 0.94, label, transform=ax.transAxes,
+        ha="left", va="top", fontsize=10,
+        bbox=dict(facecolor="white", alpha=0.55, edgecolor="none", pad=1.5),
+    )
+    apply_style(ax, spine=True, grid=False, hide_top_right=False)
 
     divider = make_axes_locatable(ax)
     cax = divider.append_axes("top", size="6%", pad=0.1)
@@ -753,95 +806,13 @@ def plot_energy_surfaces(df, screw_step,
     cbar.ax.tick_params(direction="in", width=0.5)
     cbar.outline.set_linewidth(0.5)
     cbar.outline.set_color("gray")
-    cbar.ax.set_ylabel("E (eV)", rotation=0, ha="right", va="center", labelpad=5, fontsize=10)
-
-    plt.tight_layout()
-    if save_path is not None:
-        save_name = f"energy_surface_{mode}_{fix_r}.pdf" if fix_r is not None else f"energy_surface_{mode}_{fix_r}.pdf"
-        plt.savefig(save_path / save_name, bbox_inches='tight')
-    plt.show()
-
-# ----------------------------------------------------------------------
-
-def plot_ropt_zeta_surfaces(
-    df,
-    screw_step,
-    mode="chi",
-    cmap_r="plasma",
-    cmap_zeta="twilight",
-    r_max=12.0,
-    interpolate=False,
-    save_path=None,
-):
-    """Plot optimal distance R_opt and axial displacement zeta surfaces at minimum energy,
-       matching the layout and styling of plot_energy_surfaces()."""
-    if "zeta" not in df.columns:
-        raise ValueError(
-            "plot_ropt_zeta_surfaces requires a 'zeta' column (load data with zero_zeta=False)"
-        )
-    if mode not in ("chi", "phi1", "phi"):
-        raise ValueError("mode must be 'chi' or 'phi1'")
-    mode = "phi1" if mode == "phi" else mode
-
-    df_min = extract_energy_minimums(df, r_max=r_max, interpolate=interpolate)
-    idx_best = df_min.groupby(["phi1", "phi2"], dropna=False)["e"].idxmin()
-    df_best = df_min.loc[idx_best]
-
-    columns = "chi" if mode == "chi" else "phi1"
-    piv_r = df_best.pivot_table(index="phi2", columns=columns, values="r")
-    piv_z = df_best.pivot_table(index="phi2", columns=columns, values="zeta")
-
-    R_chi, R_phi2 = build_energy_table(df, piv_r, screw_step)
-    Z_chi, Z_phi2 = build_energy_table(df, piv_z, screw_step)
-
-    fig, axes = plt.subplots(1, 2, figsize=(4.8, 2.8))
-
-    def plot_panel(ax, surface, title, cmap):
-        im = ax.imshow(
-            surface, origin="lower", aspect="equal", cmap=cmap,
-            extent=[0, 360, 0, 360],
-        )
-        ticks = [0, 120, 240, 360]
-        ax.set_xlabel(r"$\varphi_1$ (°)" if mode != "chi" else r"$\chi$ (°)")
-        ax.set_ylabel(r"$\varphi_2$ (°)" if mode != "chi" else r"$\varphi$ (°)")
-        ax.set_xticks(ticks)
-        ax.set_yticks(ticks)
-        ax.text(
-            0.04, 0.94, title, transform=ax.transAxes,
-            ha="left", va="top", fontsize=10,
-            bbox=dict(facecolor="white", alpha=0.25, edgecolor="none", pad=1.5),
-        )
-        apply_style(ax, spine=True, grid=False, hide_top_right=False)
-        return im
-
-    im1 = plot_panel(
-        axes[0], R_chi if mode == "chi" else R_phi2,
-        r"$r_{\mathrm{opt}}$", cmap_r,
-    )
-    im2 = plot_panel(
-        axes[1], Z_chi if mode == "chi" else Z_phi2,
-        r"$\zeta_{\mathrm{opt}}$", cmap_zeta,
-    )
-
-    cbar_labels = (r"$r$ (Å)", r"$\zeta$ (Å)")
-    for ax, im, cbar_label in zip(axes, (im1, im2), cbar_labels):
-        divider = make_axes_locatable(ax)
-        cax = divider.append_axes("top", size="6%", pad=0.1)
-        cbar = fig.colorbar(im, cax=cax, orientation="horizontal")
-        cax.xaxis.set_ticks_position("top")
-        cbar.ax.tick_params(direction="in", width=0.5)
-        cbar.outline.set_linewidth(0.5)
-        cbar.outline.set_color("gray")
-        cbar.ax.set_ylabel(
-            cbar_label, rotation=0, ha="right", va="center",
-            labelpad=5, fontsize=10,
-        )
+    cbar.ax.set_ylabel(cbar_label, rotation=0, ha="right", va="center", labelpad=5, fontsize=10)
 
     plt.tight_layout()
     if save_path is not None:
         save_path = Path(save_path)
         save_path.mkdir(parents=True, exist_ok=True)
-        plt.savefig(save_path / f"ropt_zeta_surface_{mode}.pdf", bbox_inches="tight")
+        plt.savefig(save_path / f"angular_surface_{save_tag}_{mode}.pdf", bbox_inches="tight")
     plt.show()
 
 # ----------------------------------------------------------------------
