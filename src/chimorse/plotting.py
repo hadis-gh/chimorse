@@ -235,7 +235,8 @@ def plot_ER_model_compare(Er_raw, potential_models, phi_vals=(0, 0),
 
 # ----------------------------------------------------------------------
 
-def plot_ER(df, show_zoom_box=False, zoom_box=None,
+def plot_ER(df, show_zoom_box=False, 
+            zoom_box=None,fix_ER_range=None,
             show_sample_curves=True, alpha_fit=False, 
             save_path=None, vertical_r=None):
     """Plot E(r) scatter for all data (left) and for the per-orientation minima (right),
@@ -247,7 +248,7 @@ def plot_ER(df, show_zoom_box=False, zoom_box=None,
     zoom_E_range = extract_ER_range(E_min_df, 'e')
     zoom_r_range = extract_ER_range(E_min_df, 'r')
     if zoom_box is not None:
-        custom_E_range, custom_r_range = zoom_box
+        custom_E_range, custom_r_range = zoom_box['e'], zoom_box['r']
         if custom_E_range is not None:
             zoom_E_range = custom_E_range
         if custom_r_range is not None:
@@ -286,9 +287,11 @@ def plot_ER(df, show_zoom_box=False, zoom_box=None,
 
     axes[0].set_xlabel('Pair Distance (Å)')
     axes[0].set_ylabel('Binding Energy (eV)')
-    # axes[0].set_xlim(extract_ER_range(df, 'r'))
-    axes[0].set_xlim(6, 12.5)
-    axes[0].set_ylim(-3, 25)
+    axes[0].set_xlim(extract_ER_range(df, 'r'))
+    axes[0].set_ylim(extract_ER_range(df, 'e'))
+    if fix_ER_range:
+        axes[0].set_xlim(fix_ER_range['r'])
+        axes[0].set_ylim(fix_ER_range['e'])
 
     apply_style(axes[0], spine=True, grid=False, hide_top_right=False)
     axes[0].tick_params(width=0.4)
@@ -655,7 +658,7 @@ def plot_ER_raw_all(molecule, zero_zeta,
     ylim = (1.1 * emin, 0.1)
 
     if zoom_box is not None:
-        custom_E_range, custom_r_range = zoom_box
+        custom_E_range, custom_r_range = zoom_box['e'], zoom_box['r']
         if custom_E_range is not None:
             ylim = custom_E_range
         if custom_r_range is not None:
@@ -1009,7 +1012,7 @@ def plot_energy_vs_chi_psi(
     # ax.set_title(f'Energy line cuts vs {x_axis}')
     ax.set_ylabel('D (eV)')
     ax.set_xlabel(x_label)
-    ax.set_ylim(-1.5, -.2)
+    # ax.set_ylim(-1.5, -.2)
 
     ax.set_xticks(np.linspace(0, 360, 7))
     # ax.set_xticks(np.linspace(0, 360, 37), minor=True)
@@ -1398,7 +1401,7 @@ def plot_energy_vs_chi_psi_compact(df_raw, interaction, screw_step, x_axis='chi'
 
     ax.set_xticklabels([])
     ax.set_ylabel('E (eV)', labelpad=1)
-    ax.set_yticks([-1, -0.5])
+    # ax.set_yticks([-1, -0.5])
     ax.set_xlim(0, 360)
 
 
@@ -1563,7 +1566,7 @@ def plot_chi_psi_panel(df_org, interaction, screw_step,
 
     cbar = fig.colorbar(
         im, ax=ax_heatmap,
-        ticks=[-1, -.5] if target == 'e' else None,
+        # ticks=[-1, -.5] if target == 'e' else None,
         shrink=1, pad=0.18,
         orientation='horizontal', location='bottom'
     )
@@ -1597,8 +1600,8 @@ def plot_chi_psi_panel(df_org, interaction, screw_step,
     if left_label:
         ax_chi.set_ylabel(quantity_label, labelpad=1)
 
-    if target == 'e':
-        ax_chi.set_yticks([-1, -0.5])
+    # if target == 'e':
+    #     ax_chi.set_yticks([-1, -0.5])
 
     ax_chi.set_xlim(0, 360)
 
@@ -1628,8 +1631,8 @@ def plot_chi_psi_panel(df_org, interaction, screw_step,
     ax_psi.set_yticklabels([])
     ax_psi.set_xlabel(quantity_label, labelpad=10)
 
-    if target == 'e':
-        ax_psi.set_xticks([-1, -0.5])
+    # if target == 'e':
+    #     ax_psi.set_xticks([-1, -0.5])
 
     ax_psi.set_ylim(0, 360)
 
