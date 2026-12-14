@@ -11,6 +11,7 @@ from chimorse.analysis import (
     infer_screw_direction,
     extract_energy_minimums,
     compute_energy_errors,
+    infer_zeta_geometry,
     extract_zeta_profile,
 )
 
@@ -126,3 +127,29 @@ def test_extract_zeta_profile():
     assert np.allclose(traj_df["r"], 9.0)
     assert len(best_df) == 2
     assert np.allclose(best_df["phi1"], 200)
+
+
+def test_infer_zeta_geometry_and_auto_profile():
+    # Synthetic 3-fold screw helix (screw_step=120, zeta_step=3.0, phi_step=120)
+    rows = []
+    z_grid = np.linspace(0.0, 2.4, 5)  # dz = 0.6 -> zeta_step = 3.0
+    for p1 in np.arange(0, 360, 30):
+        for p2 in np.arange(0, 120, 30):
+            for z in z_grid:
+                # Helical phase continuous across (p1, z=3.0) == ((p1 + 120) % 360, z=0.0)
+                phase = np.deg2rad(p1 + 120.0 * (z / 3.0) - p2)
+                e_min = -1.0 + 0.2 * np.cos(phase)
+                for r in [7.5, 8.5, 9.5]:
+                    e = e_min + 0.5 * (r - 8.5) ** 2
+                    rows.append(dict(phi1=p1, phi2=p2, zeta=z, r=r, e=e, chi=(p1 - p2) % 360, psi=(p1 + p2) % 360))
+    df = pd.DataFrame(rows)
+
+    df_min = extract_energy_minimums(df, r_max=None, interpolate=False)
+    z_count, z_step, p_step = infer_zeta_geometry(df_min)
+    assert z_count == 3
+    assert z_step == pytest.approx(3.0)
+    assert p_step == pytest.approx(120.0)
+
+    traj_df, best_df = extract_zeta_profile(df, phi1=0, phi2=0)
+    assert len(traj_df) == 3 * len(z_grid)
+    assert len(best_df) == len(z_grid)

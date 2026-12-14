@@ -64,7 +64,7 @@ def extract_energy_minimums(df, r_max=12, interpolate=True):
             f"Missing columns required for energy minima: {sorted(missing)}"
         )
 
-    data = df.loc[df["r"] <= r_max].copy()
+    data = df.copy() if r_max is None else df.loc[df["r"] <= r_max].copy()
 
     if data.empty:
         return data.reset_index(drop=True)
@@ -87,29 +87,61 @@ def extract_energy_minimums(df, r_max=12, interpolate=True):
 
 # ----------------------------------------------------------------------
 
+def infer_zeta_geometry(df_min):
+    """Infer helical axial parameters (zeta_count, zeta_step, phi_step) from a minima dataframe."""
+    if "zeta" not in df_min.columns or df_min.empty:
+        raise ValueError("infer_zeta_geometry requires a non-empty dataframe with a 'zeta' column")
+
+    z_vals = np.sort(df_min["zeta"].dropna().unique())
+    dz = float(np.diff(z_vals).min()) if len(z_vals) > 1 else 0.0
+    zeta_step = round(float(z_vals[-1] + dz), 6) if dz > 0 else max(float(z_vals[-1]), 1.0)
+
+    p2_vals = np.sort(df_min["phi2"].dropna().unique())
+    if len(p2_vals) > 1:
+        d_p2 = float(np.diff(p2_vals).min())
+        screw_step = round(len(p2_vals) * d_p2, 6)
+    else:
+        p1_vals_all = np.sort(df_min["phi1"].dropna().unique())
+        screw_step = float(np.diff(p1_vals_all).min()) if len(p1_vals_all) > 1 else 360.0
+
+    zeta_count = max(1, int(round(360.0 / screw_step))) if 0 < screw_step <= 360.0 else 1
+
+    phi_step = screw_step
+    if len(p2_vals) > 0:
+        sub_p2 = df_min.loc[df_min["phi2"] == p2_vals[0]]
+        piv_e = sub_p2.pivot_table(index="phi1", columns="zeta", values="e")
+        p1_vals = piv_e.index.to_numpy(dtype=float)
+        if len(p1_vals) > 1 and piv_e.shape[1] >= 2:
+            e_extrap = 2.0 * piv_e.iloc[:, -1].to_numpy() - piv_e.iloc[:, -2].to_numpy()
+            e_z0 = piv_e.iloc[:, 0].to_numpy()
+            errs = [
+                np.sqrt(np.nanmean((np.roll(e_z0, -s) - e_extrap) ** 2))
+                for s in range(len(p1_vals))
+            ]
+            best_shift = int(np.nanargmin(errs))
+            inferred = round(float(p1_vals[best_shift] - p1_vals[0]), 6)
+            if inferred > 0:
+                phi_step = inferred
+
+    return zeta_count, zeta_step, phi_step
+
+# ----------------------------------------------------------------------
+
 def extract_zeta_profile(
     df,
     phi1=0.0,
     phi2=0.0,
-    zeta_count=18,
-    phi_step=100.0,
-    zeta_step=1.5,
-    r_max=12.0,
+    zeta_count=None,
+    phi_step=None,
+    zeta_step=None,
+    r_max=None,
     interpolate=False,
     tol=0.1,
 ):
     """Extract per-orientation radial minima along the helical screw trajectory and global best per zeta.
 
-    Args:
-        df (pd.DataFrame): Loaded interaction dataframe containing ``zeta``.
-        phi1 (float): Initial azimuthal angle of helix 1 (degrees).
-        phi2 (float): Fixed azimuthal angle of helix 2 (degrees).
-        zeta_count (int): Number of elementary axial steps along the helix.
-        phi_step (float): Azimuthal advance per axial step (degrees).
-        zeta_step (float): Axial displacement per step (Angstrom).
-        r_max (float): Maximum radial distance considered when locating minima.
-        interpolate (bool): If True, quadratically interpolate radial minima.
-        tol (float): Angular matching tolerance (degrees).
+    When ``zeta_count``, ``phi_step``, ``zeta_step``, or ``r_max`` are ``None``, they are
+    inferred automatically from ``df``.
 
     Returns:
         tuple[pd.DataFrame, pd.DataFrame]:
@@ -126,6 +158,15 @@ def extract_zeta_profile(
     if df_min.empty:
         return pd.DataFrame(), pd.DataFrame()
 
+    if zeta_count is None or zeta_step is None or phi_step is None:
+        inf_count, inf_zstep, inf_pstep = infer_zeta_geometry(df_min)
+        if zeta_count is None:
+            zeta_count = inf_count
+        if zeta_step is None:
+            zeta_step = inf_zstep
+        if phi_step is None:
+            phi_step = inf_pstep
+
     phi2_mask = circular_distance_deg(df_min["phi2"].to_numpy(), phi2) < tol
     df_phi2 = df_min.loc[phi2_mask]
 
@@ -133,9 +174,8 @@ def extract_zeta_profile(
     for i in range(zeta_count):
         target_phi1 = (phi1 + i * phi_step) % 360.0
         mask = circular_distance_deg(df_phi2["phi1"].to_numpy(), target_phi1) < tol
-        subset = df_phi2.loc[mask].copy()
+        subset = df_phi2.loc[mask].sort_values("zeta").copy()
         if not subset.empty:
-            subset.sort_values("zeta", inplace=True)
             subset["zeta_index"] = i
             subset["zeta_total"] = subset["zeta"] + i * zeta_step
             frames.append(subset)
