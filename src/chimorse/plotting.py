@@ -413,13 +413,13 @@ def _draw_zeta_panel(
     interaction,
     phi1=0.0,
     phi2=0.0,
-    zeta_count=18,
-    zeta_step=1.5,
-    phi_step=100.0,
+    zeta_count=None,
+    zeta_step=None,
+    phi_step=None,
     cmap="viridis",
     norm=None,
-    r_range=(8.0, 11.0),
-    r_max=12.0,
+    r_range=None,
+    r_max=None,
     interpolate=False,
     show_zeta_labels=True,
 ):
@@ -438,6 +438,13 @@ def _draw_zeta_panel(
         raise ValueError(
             f"No zeta profile data found for {interaction} at phi1={phi1}, phi2={phi2}"
         )
+
+    if zeta_count is None:
+        zeta_count = int(traj_df["zeta_index"].max()) + 1
+    if zeta_step is None:
+        z_vals = np.sort(best_df["zeta"].dropna().unique())
+        dz = float(np.diff(z_vals).min()) if len(z_vals) > 1 else 0.0
+        zeta_step = round(float(z_vals[-1] + dz), 6) if dz > 0 else max(float(z_vals[-1]), 1.0)
 
     cmap = plt.get_cmap(cmap)
     if norm is None:
@@ -481,8 +488,9 @@ def _draw_zeta_panel(
         ax.set_xlim(*r_range)
     else:
         r_all = np.concatenate([traj_df["r"].to_numpy(), best_df["r"].to_numpy()])
-        pad = max(0.2, 0.1 * (r_all.max() - r_all.min()))
-        ax.set_xlim(r_all.min() - pad, r_all.max() + pad)
+        span = float(r_all.max() - r_all.min())
+        pad = max(0.15, span / 6.0)
+        ax.set_xlim(float(r_all.min()) - pad, float(r_all.max()) + pad)
 
     ax.set_ylim(0, zeta_step * zeta_count)
     ax.set_xlabel("Pair Distance (Å)")
@@ -533,7 +541,7 @@ def _draw_zeta_panel(
     )
     ax.set_zorder(ax.get_zorder())
     ax.get_legend().set_zorder(30)
-    return norm
+    return norm, zeta_step
 
 # ----------------------------------------------------------------------
 
@@ -544,12 +552,12 @@ def plot_zeta_configuration(
     phi1=0.0,
     phi2=0.0,
     colors=INTERACTION_CMAPS,
-    zeta_count=18,
-    zeta_step=1.5,
-    phi_step=100.0,
+    zeta_count=None,
+    zeta_step=None,
+    phi_step=None,
     e_range=None,
-    r_range=(8.0, 11.0),
-    r_max=12.0,
+    r_range=None,
+    r_max=None,
     interpolate=False,
     show_zeta_labels=True,
     save_path=None,
@@ -561,7 +569,7 @@ def plot_zeta_configuration(
     fig, ax = plt.subplots(figsize=(3.4, 4.5))
     norm = mpl.colors.Normalize(*e_range) if e_range is not None else None
 
-    norm = _draw_zeta_panel(
+    norm, resolved_zeta_step = _draw_zeta_panel(
         ax,
         df,
         interaction=interaction,
@@ -579,7 +587,10 @@ def plot_zeta_configuration(
     )
 
     label_pad = 18 if show_zeta_labels else 6
-    ax.set_ylabel(fr"Height Displacement $\zeta$ ($L_{{E}}$ = {zeta_step:g} Å)", labelpad=label_pad)
+    ax.set_ylabel(
+        fr"Height Displacement $\zeta$ ($L_{{E}}$ = {resolved_zeta_step:.2f} Å)",
+        labelpad=label_pad,
+    )
 
     sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
     sm.set_array([])
@@ -700,7 +711,7 @@ def plot_angular_surfaces(
     mode="chi",
     cmap=None,
     fix_r=None,
-    r_max=12.0,
+    r_max=None,
     interpolate=False,
     save_path=None,
 ):
