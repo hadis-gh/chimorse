@@ -521,7 +521,12 @@ def _render_pair_frames(
         pos2 = h2_base @ Rx2.T
         frames.append({"symbols": symbols, "positions": np.vstack([pos1, pos2]) @ M.T})
 
-    cfg = _fixed_viewport(frames, build_config("default", orient=False, canvas_size=canvas_size, bond_width=20, atom_scale=4))
+    cfg = _fixed_viewport(frames, 
+                          build_config(
+                              "default", orient=False, 
+                              canvas_size=canvas_size, 
+                            #   bond_width=20, atom_scale=4
+                              ))
     if view == "side":
         cfg.fixed_span *= 1.28
         cfg.fixed_center = (cfg.fixed_center[0], cfg.fixed_center[1] + 0.5)
@@ -1412,7 +1417,10 @@ def animate_zeta_energy(
         z_frames.append({"symbols": p_symbols, "positions": pos})
 
     r_mid = 0.5 * (float(traj_scan["r"].min()) + float(traj_scan["r"].max()))
-    z_cfg = build_config("default", orient=False, canvas_size=zeta_height, bond_width=20, atom_scale=4)
+    z_cfg = build_config("default", orient=False, 
+                         canvas_size=zeta_height, 
+                        #  bond_width=20, atom_scale=4
+                         )
     z_cfg.auto_orient = False
     z_cfg.fixed_span = 45.0
     z_cfg.fixed_center = (r_mid / 2.0 + 1.4, 0.4)
