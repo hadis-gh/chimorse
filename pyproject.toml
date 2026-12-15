@@ -52,6 +52,12 @@ examples = [
     "nbformat",
     "nbconvert",
 ]
+animation = [
+    "xyzrender",
+    "xyzgraph",
+    "networkx",
+    "pillow",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
