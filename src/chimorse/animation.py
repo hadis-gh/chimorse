@@ -74,6 +74,10 @@ _VIEW_ALIASES = {
     "end-on": "top",
     "end_on": "top",
     "horizontal": "horizontal",
+    "both": "both",
+    "top_side": "both",
+    "side_top": "both",
+    "all": "both",
 }
 
 _FONT_CACHE: dict[tuple[int, bool, bool], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
@@ -117,7 +121,7 @@ def _normalize_view(view: str) -> str:
     key = str(view).strip().lower()
     if key not in _VIEW_ALIASES:
         raise ValueError(
-            f"Invalid view {view!r}. Use 'side' (vertical) or 'top' (end-on)."
+            f"Invalid view {view!r}. Use 'side' (vertical), 'top' (end-on), or 'both'."
         )
     return _VIEW_ALIASES[key]
 
@@ -242,10 +246,11 @@ def _finalize_gif(
             from IPython.display import HTML, display
 
             b64 = base64.b64encode(gif_bytes).decode("ascii")
+            max_w = 980 if (frames and frames[0].width > int(frames[0].height * 2.15)) else 820
             display(
                 HTML(
                     f"<img src='data:image/gif;base64,{b64}' "
-                    f"style='max-width:820px;border:1px solid #eee;'/>"
+                    f"style='max-width:{max_w}px;border:1px solid #eee;'/>"
                 )
             )
         except ImportError:
@@ -507,6 +512,7 @@ def _render_pair_frames(
     *,
     view: str,
     canvas_size: int,
+    fixed_span: float | None = None,
 ) -> tuple[list[Image.Image], dict]:
     _, _, build_config, _fixed_viewport, _render_frames = _require_xyzrender()
     M = _VIEW_MATRICES[view]
@@ -527,7 +533,11 @@ def _render_pair_frames(
                               canvas_size=canvas_size, 
                             #   bond_width=20, atom_scale=4
                               ))
-    if view == "side":
+    if fixed_span is not None:
+        cfg.fixed_span = float(fixed_span)
+        if view == "top":
+            cfg.fixed_center = (cfg.fixed_center[0], -1.0)
+    elif view == "side":
         cfg.fixed_span *= 1.28
         cfg.fixed_center = (cfg.fixed_center[0], cfg.fixed_center[1] + 0.5)
     elif view == "top":
@@ -538,20 +548,52 @@ def _render_pair_frames(
         cfg.fixed_center = (cfg.fixed_center[0] + 1.2, cfg.fixed_center[1] + 0.3)
 
     pil_frames = [Image.open(io.BytesIO(b)).convert("RGBA") for b in _render_frames(pair_graph, frames, cfg)]
+    all_x = np.concatenate([f["positions"][:, 0] for f in frames])
     vp = {
         "scale": (cfg.canvas_size - 2 * cfg.padding) / cfg.fixed_span,
+        "fixed_span": cfg.fixed_span,
         "cx": cfg.fixed_center[0],
         "cy": cfg.fixed_center[1],
         "w": cfg.canvas_size,
         "h": cfg.canvas_size,
         "x_lo": min(float(h1_base[:, 0].min()), float(h2_base[:, 0].min())),
         "x_hi": max(float(h1_base[:, 0].max()), float(h2_base[:, 0].max())),
+        "x_screen_lo": float(all_x.min()) - 0.48,
+        "x_screen_hi": float(all_x.max()) + 0.48,
         "radius": float(np.sqrt(h1_base[:, 1] ** 2 + h1_base[:, 2] ** 2).max()),
     }
     return pil_frames, vp
 
 
 # ----------------------------------------------------------------------
+
+
+def _format_header_tokens(
+    interaction: str,
+    phi1: float,
+    phi2: float,
+    e_val: float | None,
+    *,
+    show_energy: bool = True,
+) -> list[tuple[str, str]]:
+    tokens = [
+        (f"{interaction}   ", "bold"),
+        ("φ", "italic"), ("1", "sub"), (f" = {int(round(phi1)):3d}°   ", "main"),
+        ("φ", "italic"), ("2", "sub"), (f" = {int(round(phi2)):3d}°", "main"),
+    ]
+    if show_energy and e_val is not None:
+        e_str = f"−{abs(e_val):.2f}" if e_val < 0 else f"+{e_val:.2f}"
+        tokens += [("   ", "main"), ("E", "italic"), (f" = {e_str} eV", "main")]
+    return tokens
+
+
+def _crop_panel_x(img: Image.Image, vp: dict, pad_left_px: int, pad_right_px: int) -> Image.Image:
+    w, h = img.size
+    px_lo = vp["w"] / 2.0 + vp["scale"] * (vp["x_screen_lo"] - vp["cx"])
+    px_hi = vp["w"] / 2.0 + vp["scale"] * (vp["x_screen_hi"] - vp["cx"])
+    x0 = max(0, int(np.floor(px_lo)) - pad_left_px)
+    x1 = min(w, int(np.ceil(px_hi)) + pad_right_px)
+    return img.crop((x0, 0, x1, h))
 
 
 def _add_pair_overlay(
@@ -568,6 +610,7 @@ def _add_pair_overlay(
     color: str,
     r_sub: str | None = "eq",
     show_energy: bool = True,
+    show_header: bool = True,
 ) -> Image.Image:
     w, h = img.size
     out = img.copy()
@@ -621,15 +664,9 @@ def _add_pair_overlay(
             r_tokens, res_scale=res_scale, fill=color, size=32,
         )
 
-    tokens = [
-        (f"{interaction}   ", "bold"),
-        ("φ", "italic"), ("1", "sub"), (f" = {int(round(phi1)):3d}°   ", "main"),
-        ("φ", "italic"), ("2", "sub"), (f" = {int(round(phi2)):3d}°", "main"),
-    ]
-    if show_energy and e_val is not None:
-        e_str = f"−{abs(e_val):.2f}" if e_val < 0 else f"+{e_val:.2f}"
-        tokens += [("   ", "main"), ("E", "italic"), (f" = {e_str} eV", "main")]
-    _draw_rich_text(draw, (w, _sc(34, res_scale)), tokens, res_scale=res_scale, fill="#222222", size=30)
+    if show_header:
+        tokens = _format_header_tokens(interaction, phi1, phi2, e_val, show_energy=show_energy)
+        _draw_rich_text(draw, (w, _sc(34, res_scale)), tokens, res_scale=res_scale, fill="#222222", size=30)
 
     out.alpha_composite(ov.resize((w, h), Image.Resampling.LANCZOS))
     return out
@@ -647,10 +684,13 @@ def _render_base_heatmap(
     interaction: str,
     cmap,
     plot_dpi: int,
+    *,
+    compact: bool = False,
 ) -> tuple[Image.Image, callable]:
     with mpl.rc_context(PLOT_PARAMS):
         fig_h = BASE_HEIGHT / BASE_DPI
-        fig = Figure(figsize=(fig_h * 0.92, fig_h), dpi=plot_dpi, facecolor="white")
+        fig_w = fig_h * (0.87 if compact else 0.92)
+        fig = Figure(figsize=(fig_w, fig_h), dpi=plot_dpi, facecolor="white")
         FigureCanvasAgg(fig)
         ax = fig.add_subplot(111)
 
@@ -695,7 +735,7 @@ def _render_base_heatmap(
         cbar.outline.set_color("#666666")
         cbar.ax.set_ylabel("E (eV)", rotation=0, ha="right", va="center", labelpad=5, fontsize=9.5)
 
-        fig.subplots_adjust(left=0.20, right=0.95, bottom=0.14, top=0.84)
+        fig.subplots_adjust(left=0.18 if compact else 0.20, right=0.96 if compact else 0.95, bottom=0.14, top=0.84)
         fig.canvas.draw()
 
         buf = io.BytesIO()
@@ -721,6 +761,7 @@ def animate_angular_heatmap(
     mode: str = "phi",
     phi2: int = 180,
     view: str = "side",
+    top_scale: float = 1.0,
     screw_step: float = PA_SCREW_STEP_DEG,
     n_frames: int = 72,
     fps: int = 12,
@@ -747,9 +788,14 @@ def animate_angular_heatmap(
         - ``'psi'``: Diagonal scan along the global-minimum valley.
     phi2 : int, default 180
         Fixed azimuthal angle (degrees) of Helix 2 when ``mode='phi'``.
-    view : {'side', 'top', 'horizontal'}, default 'side'
-        Camera perspective on the helix pair (``'side'``/``'vertical'`` or
-        ``'top'``/``'endon'``).
+    view : {'side', 'top', 'both', 'horizontal'}, default 'side'
+        Camera perspective on the helix pair:
+        - ``'side'`` (or ``'vertical'``): vertical side view + heatmap (2 panels).
+        - ``'top'`` (or ``'endon'``): end-on top view + heatmap (2 panels).
+        - ``'both'``: 3-panel layout (left: top view, middle: side view, right: heatmap).
+    top_scale : float, default 1.0
+        Relative zoom of the top view compared to the side view when ``view='both'``
+        (``1.0`` = exact 1:1 physical Ångström scale; e.g. ``1.2`` zooms top view by 20%).
     screw_step : float, default 20.0
         Helical screw-symmetry step in degrees.
     n_frames : int, default 72
@@ -810,36 +856,106 @@ def animate_angular_heatmap(
     h1_base, h2_base = _make_pair_templates(helix_D, inter)
     pair_graph = _build_disjoint_pair_graph(atoms, h1_base, h2_base)
 
-    base_hm, data_to_px = _render_base_heatmap(E_full, mode_key, phi2_mod, inter, cmap, plot_dpi)
+    base_hm, data_to_px = _render_base_heatmap(
+        E_full, mode_key, phi2_mod, inter, cmap, plot_dpi, compact=(view_key == "both")
+    )
     hm_frames = [
         _stamp_marker_dot(base_hm, data_to_px, row["phi1"], row["phi2"], res_scale=res_scale)
         for _, row in scan.iterrows()
     ]
-    mol_frames, vp = _render_pair_frames(
-        atoms, h1_base, h2_base, pair_graph, scan, view=view_key, canvas_size=canvas_size
-    )
 
     combo_frames = []
-    for i, (_, row) in enumerate(scan.iterrows()):
-        left = _add_pair_overlay(
-            mol_frames[i],
-            phi1=row["phi1"],
-            phi2=row["phi2"],
-            r_val=row["r_eq"],
-            e_val=row["e_min"],
-            view=view_key,
-            vp=vp,
-            interaction=inter,
-            res_scale=res_scale,
-            color=accent,
+    if view_key == "both":
+        if top_scale <= 0:
+            raise ValueError("top_scale must be positive")
+        side_frames, side_vp = _render_pair_frames(
+            atoms, h1_base, h2_base, pair_graph, scan, view="side", canvas_size=canvas_size
         )
-        right = hm_frames[i]
-        combo = Image.new("RGBA", (left.width + right.width, max(left.height, right.height)), "white")
-        combo.paste(left, (0, 0))
-        combo.paste(right, (left.width, 0))
-        combo_frames.append(combo)
+        top_frames, top_vp = _render_pair_frames(
+            atoms,
+            h1_base,
+            h2_base,
+            pair_graph,
+            scan,
+            view="top",
+            canvas_size=canvas_size,
+            fixed_span=side_vp["fixed_span"] / float(top_scale),
+        )
+        pad_outer = _sc(12, res_scale)
+        pad_inner = _sc(8, res_scale)
+        pad_hm = _sc(4, res_scale)
 
-    view_tag = {"side": "vertical", "top": "endon", "horizontal": "horizontal"}[view_key]
+        for i, (_, row) in enumerate(scan.iterrows()):
+            top_ov = _add_pair_overlay(
+                top_frames[i],
+                phi1=row["phi1"],
+                phi2=row["phi2"],
+                r_val=row["r_eq"],
+                e_val=row["e_min"],
+                view="top",
+                vp=top_vp,
+                interaction=inter,
+                res_scale=res_scale,
+                color=accent,
+                show_header=False,
+            )
+            side_ov = _add_pair_overlay(
+                side_frames[i],
+                phi1=row["phi1"],
+                phi2=row["phi2"],
+                r_val=row["r_eq"],
+                e_val=row["e_min"],
+                view="side",
+                vp=side_vp,
+                interaction=inter,
+                res_scale=res_scale,
+                color=accent,
+                show_header=False,
+            )
+            left = _crop_panel_x(top_ov, top_vp, pad_outer, pad_inner)
+            mid = _crop_panel_x(side_ov, side_vp, pad_inner, pad_hm)
+            right = hm_frames[i]
+
+            mol_w = left.width + mid.width
+            total_w = mol_w + right.width
+            total_h = max(left.height, mid.height, right.height)
+            combo = Image.new("RGBA", (total_w, total_h), "white")
+            combo.paste(left, (0, 0))
+            combo.paste(mid, (left.width, 0))
+            combo.paste(right, (mol_w, 0))
+
+            # Draw one unified header centered above the combined (top + side) molecular panels
+            hdr_h2 = _sc(110, res_scale)
+            hdr_ov = Image.new("RGBA", (mol_w * 2, hdr_h2), (255, 255, 255, 0))
+            hdr_draw = ImageDraw.Draw(hdr_ov)
+            tokens = _format_header_tokens(inter, row["phi1"], row["phi2"], row["e_min"], show_energy=True)
+            _draw_rich_text(hdr_draw, (mol_w, _sc(34, res_scale)), tokens, res_scale=res_scale, fill="#222222", size=30)
+            combo.alpha_composite(hdr_ov.resize((mol_w, hdr_h2 // 2), Image.Resampling.LANCZOS), (0, 0))
+            combo_frames.append(combo)
+    else:
+        mol_frames, vp = _render_pair_frames(
+            atoms, h1_base, h2_base, pair_graph, scan, view=view_key, canvas_size=canvas_size
+        )
+        for i, (_, row) in enumerate(scan.iterrows()):
+            left = _add_pair_overlay(
+                mol_frames[i],
+                phi1=row["phi1"],
+                phi2=row["phi2"],
+                r_val=row["r_eq"],
+                e_val=row["e_min"],
+                view=view_key,
+                vp=vp,
+                interaction=inter,
+                res_scale=res_scale,
+                color=accent,
+            )
+            right = hm_frames[i]
+            combo = Image.new("RGBA", (left.width + right.width, max(left.height, right.height)), "white")
+            combo.paste(left, (0, 0))
+            combo.paste(right, (left.width, 0))
+            combo_frames.append(combo)
+
+    view_tag = {"side": "vertical", "top": "endon", "both": "top_side", "horizontal": "horizontal"}[view_key]
     mode_tag = f"phi1_phi2_{phi2_mod}" if (mode_key == "phi" and phi2_mod != 180) else ("phi1" if mode_key == "phi" else mode_key)
     default_name = f"{inter}_{mode_tag}_{view_tag}_heatmap.gif"
     out_path = _resolve_output_path(save, save_path, default_name, inter)
